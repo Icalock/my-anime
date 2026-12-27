@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 
-const IPA_DOWNLOAD_URL = '/WazaAnime.ipa'
+const IPA_DOWNLOAD_URL = '/WazaAnimes.ipa'
 const PREFERRED_ADDON_NAME = 'Anime Kitsu'
 const BLOCKED_STREAM_HOSTS = ['yourupload', 'your upload', 'uqload']
 
