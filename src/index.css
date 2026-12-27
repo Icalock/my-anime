@@ -27,72 +27,12 @@ body,
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-.waza-app {
-  max-width: 1320px;
+.waza-player-shell {
+  max-width: 1280px;
   margin: 0 auto;
   padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.waza-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.waza-brand {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.waza-brand h1 {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.waza-brand span {
-  color: var(--waza-accent);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.waza-catalog-strip {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-}
-
-.waza-anime-chip {
-  flex: 0 0 auto;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--waza-border-strong);
-  background: var(--waza-surface);
-  color: var(--waza-text);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.waza-anime-chip[aria-pressed="true"] {
-  background: var(--waza-accent);
-  border-color: var(--waza-accent);
-  color: #111;
-}
-
-.waza-player-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 310px;
   gap: 16px;
   align-items: start;
 }
@@ -115,7 +55,7 @@ body,
 .waza-video-frame {
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #000;
+  background: #2b2c2f;
 }
 
 .waza-video-frame video {
@@ -127,7 +67,7 @@ body,
 .waza-episode-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 12px 14px;
   border-top: 1px solid var(--waza-border);
   background: var(--waza-surface-2);
@@ -163,7 +103,7 @@ body,
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   text-align: center;
 }
 
@@ -182,7 +122,6 @@ body,
   justify-content: center;
   gap: 8px;
   min-width: 0;
-  flex-wrap: wrap;
 }
 
 .waza-episode-counter {
@@ -213,7 +152,7 @@ body,
 }
 
 .waza-status-badge {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   padding: 3px 9px;
   border-radius: 999px;
   background: #232730;
@@ -243,7 +182,7 @@ body,
 
 .waza-select--compact {
   width: auto;
-  max-width: 185px;
+  max-width: 140px;
   padding: 5px 8px;
   font-size: 0.8rem;
 }
