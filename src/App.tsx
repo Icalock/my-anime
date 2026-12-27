@@ -1,13 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 
-const genres = ['Todos', 'Acción', 'Aventura', 'Fantasía', 'Sobrenatural']
-const genreAliases: Record<string, string[]> = {
-  accion: ['accion', 'action'],
-  aventura: ['aventura', 'adventure'],
-  fantasia: ['fantasia', 'fantasy'],
-  sobrenatural: ['sobrenatural', 'supernatural'],
-}
-
 const paths: Record<string, ReactNode> = {
   flame: <path d="M12 22c-4.4 0-7-2.9-7-6.5 0-2.9 1.5-5 3.3-6.6-.1 2 1.1 3 1.1 3C12 8.7 12.9 5 12 2c3.7 2.9 5.2 6.1 5.2 9.1.8-.5 1.3-1.3 1.5-2.3 1.4 1.8 2.3 4 2.3 6.5 0 4.2-3.1 6.7-7.1 6.7 1.5-.9 2.3-2.1 2.3-3.7 0-2-1.5-3.4-3.1-4.9.1 1.7-.8 3-1.8 4.3-1.2 1.6-.7 3.3.7 4.3Z" fill="currentColor" stroke="none" />,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></>,
@@ -353,14 +345,6 @@ function normalizeMetaPreview(raw: unknown, addon: StremioAddon): StremioMetaPre
     addonUrl: addon.url,
     addonName: addon.name,
   }
-}
-
-function matchesSelectedGenre(itemGenres: string[] | undefined, selectedGenre: string) {
-  if (selectedGenre === 'Todos') return true
-  if (!itemGenres?.length) return false
-  const target = normalize(selectedGenre)
-  const aliases = genreAliases[target] ?? [target]
-  return itemGenres.some((g) => aliases.some((alias) => normalize(g).includes(alias)))
 }
 
 function parseAddon(data: unknown, url: string, configureUrl?: string): Addon {
@@ -810,7 +794,6 @@ function VideoPlayer({
 export default function App() {
   const [view, setView] = useState<View>('Inicio')
   const [query, setQuery] = useState('')
-  const [genre, setGenre] = useState('Todos')
   const [savedStremio, setSavedStremio] = useState<StremioMetaPreview[]>(() => readStorage<StremioMetaPreview[]>(STORAGE_KEYS.savedStremio, []))
   const [history, setHistory] = useState<StremioMetaPreview[]>(() => readStorage<StremioMetaPreview[]>(STORAGE_KEYS.history, []))
   const [progressMap, setProgressMap] = useState<Record<string, WatchProgress>>(() => readStorage<Record<string, WatchProgress>>(STORAGE_KEYS.progress, {}))
@@ -949,7 +932,7 @@ export default function App() {
   }, [])
 
   const searching = Boolean(query.trim())
-  const filteredItems = (view === 'Mi lista' ? savedStremio : stremioCatalog).filter((item) => view === 'Mi lista' || matchesSelectedGenre(item.genres, genre))
+  const filteredItems = view === 'Mi lista' ? savedStremio : stremioCatalog
 
   const trendingItems = useMemo(() => {
     return [...stremioCatalog]
@@ -985,7 +968,7 @@ export default function App() {
     if (!details && dialog.current?.open) dialog.current.close()
   }, [details])
 
-  function navigate(next: View) { setView(next); setQuery(''); setGenre('Todos'); window.scrollTo(0, 0) }
+  function navigate(next: View) { setView(next); setQuery(''); window.scrollTo(0, 0) }
   function toggleSavedStremio(item: StremioMetaPreview) { const k = stremioKey(item); setSavedStremio((prev) => prev.some((x) => stremioKey(x) === k) ? prev.filter((x) => stremioKey(x) !== k) : [...prev, item]) }
   function openStremio(item: StremioMetaPreview) {
     const k = stremioKey(item)
@@ -1044,7 +1027,9 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p className="text-xs font-extrabold tracking-widest text-accent uppercase">Hecho por mí</p>
-                <h1 className="mt-1 font-display text-4xl leading-none font-extrabold uppercase sm:text-5xl">Bienvenido a WazaAnime</h1>
+                <h1 className="mt-1 font-display text-4xl leading-none font-extrabold uppercase sm:text-5xl">
+                  Bienvenido a Waza <span className="text-accent">ANIME</span>
+                </h1>
                 <p className="mt-2 text-sm text-muted">Catálogo por extensiones, progreso de episodios y reanudación automática.</p>
               </div>
               <a
@@ -1149,16 +1134,9 @@ export default function App() {
             <SectionTitle icon={view === 'Mi lista' ? 'bookmark' : 'addon'}>
               {view === 'Mi lista' ? `Mi lista (${filteredItems.length})` : `Catálogo de extensiones (${filteredItems.length})`}
             </SectionTitle>
-            {view !== 'Mi lista' && (
-              <div className="flex flex-wrap gap-2">
-                {genres.map((label) => (
-                  <button key={label} type="button" onClick={() => setGenre(label)} className={`min-h-10 rounded-lg border px-3 text-sm font-semibold ${genre === label ? 'border-accent bg-accent text-[#190b04]' : 'border-line bg-panel text-muted hover:text-white'}`}>{label}</button>
-                ))}
-              </div>
-            )}
           </div>
           {catalogLoading && <p className="mb-4 text-sm text-muted">Cargando catálogo…</p>}
-          <div key={`${view}-${genre}`} className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
+          <div key={view} className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
             {filteredItems.map((item) => (
               <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} progress={progressMap[stremioKey(item)]} />
             ))}
