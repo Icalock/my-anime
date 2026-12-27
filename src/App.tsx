@@ -6,6 +6,7 @@ const BLOCKED_STREAM_HOSTS = ['yourupload', 'your upload', 'uqload']
 
 const DEFAULT_ADDON_URLS: string[] = [
   'https://anime-kitsu.strem.fun/manifest.json',
+  'https://pigamer37.alwaysdata.net/manifest.json',
 ]
 
 const paths: Record<string, ReactNode> = {
@@ -314,7 +315,8 @@ function supportsResource(manifest: StremioManifest, resourceName: string, type?
     const types = entryObj?.types ?? manifest.types
     const prefixes = entryObj?.idPrefixes ?? manifest.idPrefixes
     const typeOk = !type || !types?.length || types.includes(type)
-    const prefixOk = !id || !prefixes?.length || prefixes.some((prefix) => id.startsWith(prefix))
+    const isAnimeAv1Id = Boolean(id && /^animeav1[:_-]/i.test(id))
+    const prefixOk = !id || isAnimeAv1Id || !prefixes?.length || prefixes.some((prefix) => id.startsWith(prefix))
     return typeOk && prefixOk
   })
 }
@@ -432,8 +434,8 @@ function buildPrioritizedStreams(items: PlayableStreamOption[]): PlayableStreamO
     }
   })
 
-  const mp4Ids = new Set(mp4Ranked.map((m) => m.source.url))
-  const fallbacks = safe.filter((item) => !mp4Ids.has(item.source.url))
+  const mp4Urls = new Set(mp4Ranked.map((m) => m.source.url))
+  const fallbacks = safe.filter((item) => !mp4Urls.has(item.source.url))
   return [...mp4Ranked, ...fallbacks]
 }
 
