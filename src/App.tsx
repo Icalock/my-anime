@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 
 const IPA_DOWNLOAD_URL = '/WazaAnime.ipa'
+const PREFERRED_ADDON_NAME = 'Anime Kitsu'
+const BLOCKED_STREAM_HOSTS = ['yourupload', 'your upload', 'uqload']
 
 const paths: Record<string, ReactNode> = {
   flame: <path d="M12 22c-4.4 0-7-2.9-7-6.5 0-2.9 1.5-5 3.3-6.6-.1 2 1.1 3 1.1 3C12 8.7 12.9 5 12 2c3.7 2.9 5.2 6.1 5.2 9.1.8-.5 1.3-1.3 1.5-2.3 1.4 1.8 2.3 4 2.3 6.5 0 4.2-3.1 6.7-7.1 6.7 1.5-.9 2.3-2.1 2.3-3.7 0-2-1.5-3.4-3.1-4.9.1 1.7-.8 3-1.8 4.3-1.2 1.6-.7 3.3.7 4.3Z" fill="currentColor" stroke="none" />,
@@ -370,16 +372,21 @@ function getSearchCatalogs(addon: StremioAddon) {
 }
 
 function formatStremioStreamLabel(stream: StremioStream, addonName: string) {
-  const head = [addonName, stream.name].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim()
+  const server = (stream.name ?? '').split('\n')[0]?.trim()
   const detail = (stream.title ?? stream.description ?? '').split('\n')[0]?.trim()
-  return (detail ? `${head} — ${detail}` : head || addonName).slice(0, 88)
+  const compact = [addonName, server, detail].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim()
+  return (compact || addonName).slice(0, 64)
+}
+
+function isBlockedStream(text: string) {
+  const norm = normalize(text)
+  return BLOCKED_STREAM_HOSTS.some((host) => norm.includes(host))
 }
 
 function pickWazaMp4Streams(items: PlayableStreamOption[]): PlayableStreamOption[] {
-  const isBlocked = (text: string) => text.includes('yourupload') || text.includes('your upload') || text.includes('uqload')
   const isMp4 = (text: string) => text.includes('mp4upload') || text.includes('mp4 upload') || text.includes('.mp4') || /\bmp4\b/.test(text)
   const isLatino = (text: string) => text.includes('latino') || text.includes('mx dub') || text.includes('mx latino') || /\bdub\b/.test(text)
-  const mp4Candidates = items.filter((item) => { const t = normalize(item.rawLabel); return !isBlocked(t) && isMp4(t) })
+  const mp4Candidates = items.filter((item) => { const t = normalize(item.rawLabel); return !isBlockedStream(t) && isMp4(t) })
   const latino = mp4Candidates.filter((item) => isLatino(normalize(item.rawLabel)))
   const japones = mp4Candidates.filter((item) => !isLatino(normalize(item.rawLabel)))
   const picked: PlayableStreamOption[] = []
@@ -554,8 +561,9 @@ function VideoPlayer({
           }
         })
       })
-      const filteredMp4 = pickWazaMp4Streams(rawPlayable)
-      setStremioStreams(filteredMp4.length ? filteredMp4 : rawPlayable)
+      const safePlayable = rawPlayable.filter((item) => !isBlockedStream(item.rawLabel))
+      const filteredMp4 = pickWazaMp4Streams(safePlayable)
+      setStremioStreams(filteredMp4.length ? filteredMp4 : safePlayable)
       setStreamsLoading(false)
     })
     return () => { cancelled = true }
@@ -887,17 +895,18 @@ export default function App() {
   const searching = Boolean(query.trim())
   const filteredItems = view === 'Mi lista' ? savedStremio : stremioCatalog
 
-  const trendingItems = useMemo(() => {
-    return [...stremioCatalog]
-      .sort((a, b) => (Number(b.imdbRating) || 0) - (Number(a.imdbRating) || 0))
-      .slice(0, 6)
+  const orderedCatalog = useMemo(() => {
+    const preferred = stremioCatalog.filter((item) => item.addonName === PREFERRED_ADDON_NAME)
+    return preferred.length >= 6 ? preferred : stremioCatalog
   }, [stremioCatalog])
+
+  const trendingItems = useMemo(() => orderedCatalog.slice(0, 6), [orderedCatalog])
 
   const recommendedItems = useMemo(() => {
     const trendingKeys = new Set(trendingItems.map(stremioKey))
-    const rest = stremioCatalog.filter((item) => !trendingKeys.has(stremioKey(item)))
-    return (rest.length >= 6 ? rest : stremioCatalog).slice(0, 6)
-  }, [stremioCatalog, trendingItems])
+    const rest = orderedCatalog.filter((item) => !trendingKeys.has(stremioKey(item)))
+    return (rest.length >= 6 ? rest : orderedCatalog).slice(0, 6)
+  }, [orderedCatalog, trendingItems])
 
   const searchItems = useMemo(() => {
     if (!searching) return []
