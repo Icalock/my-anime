@@ -4,6 +4,10 @@ const IPA_DOWNLOAD_URL = '/WazaAnime.ipa'
 const PREFERRED_ADDON_NAME = 'Anime Kitsu'
 const BLOCKED_STREAM_HOSTS = ['yourupload', 'your upload', 'uqload']
 
+const DEFAULT_ADDON_URLS: string[] = [
+  'https://anime-kitsu.strem.fun/manifest.json',
+]
+
 const paths: Record<string, ReactNode> = {
   flame: <path d="M12 22c-4.4 0-7-2.9-7-6.5 0-2.9 1.5-5 3.3-6.6-.1 2 1.1 3 1.1 3C12 8.7 12.9 5 12 2c3.7 2.9 5.2 6.1 5.2 9.1.8-.5 1.3-1.3 1.5-2.3 1.4 1.8 2.3 4 2.3 6.5 0 4.2-3.1 6.7-7.1 6.7 1.5-.9 2.3-2.1 2.3-3.7 0-2-1.5-3.4-3.1-4.9.1 1.7-.8 3-1.8 4.3-1.2 1.6-.7 3.3.7 4.3Z" fill="currentColor" stroke="none" />,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></>,
@@ -392,16 +396,40 @@ function isBlockedStream(text: string) {
   return BLOCKED_STREAM_HOSTS.some((host) => norm.includes(host))
 }
 
-function pickWazaMp4Streams(items: PlayableStreamOption[]): PlayableStreamOption[] {
-  const isMp4 = (text: string) => text.includes('mp4upload') || text.includes('mp4 upload') || text.includes('.mp4') || /\bmp4\b/.test(text)
-  const isLatino = (text: string) => text.includes('latino') || text.includes('mx dub') || text.includes('mx latino') || /\bdub\b/.test(text)
-  const mp4Candidates = items.filter((item) => { const t = normalize(item.rawLabel); return !isBlockedStream(t) && isMp4(t) })
-  const latino = mp4Candidates.filter((item) => isLatino(normalize(item.rawLabel)))
-  const japones = mp4Candidates.filter((item) => !isLatino(normalize(item.rawLabel)))
-  const picked: PlayableStreamOption[] = []
-  if (japones[0]) picked.push({ ...japones[0], label: 'MP4 Japonés (Sub Latino)' })
-  if (latino[0]) picked.push({ ...latino[0], label: 'MP4 Español Latino' })
-  return picked
+function isMp4StreamOption(item: PlayableStreamOption): boolean {
+  const t = normalize(item.rawLabel)
+  const url = normalize(item.source.url)
+  if (isBlockedStream(t) || isBlockedStream(url)) return false
+  if (item.source.kind === 'embed') return false
+
+  const hasMp4Keyword =
+    t.includes('mp4') ||
+    t.includes('mp4upload') ||
+    t.includes('mp4 upload') ||
+    /\.mp4(?:$|[?#&/])/.test(url) ||
+    /[?&](?:format|ext|type)=mp4(?:&|$)/.test(url)
+
+  const isExplicitlyOtherContainer =
+    /\.m3u8(?:$|[?#&/])/.test(url) ||
+    /\.webm(?:$|[?#&/])/.test(url) ||
+    /\.mkv(?:$|[?#&/])/.test(url) ||
+    /\.avi(?:$|[?#&/])/.test(url)
+
+  return hasMp4Keyword && !isExplicitlyOtherContainer
+}
+
+function rankMp4Streams(items: PlayableStreamOption[]): PlayableStreamOption[] {
+  return items.filter(isMp4StreamOption).map((item, idx) => {
+    const t = normalize(item.rawLabel)
+    const isLatino = t.includes('latino') || t.includes('mx dub') || t.includes('mx latino') || /\bdub\b/.test(t)
+    const tag = isLatino ? 'Español Latino' : 'Sub / Original'
+    return {
+      ...item,
+      source: { ...item.source, kind: 'video' },
+      label: `MP4 ${tag} · ${item.label}`.slice(0, 64),
+      id: item.id || `mp4-${idx}`,
+    }
+  })
 }
 
 function pickBestVtt(subtitles: StremioSubtitle[] | undefined) {
@@ -510,7 +538,7 @@ function VideoPlayer({
   const [choice, setSourceId] = useState(initialProgress?.sourceId ?? '')
   const [custom, setCustom] = useState<Partial<Record<number, MediaSource>>>({})
   const [track, setTrack] = useState<Partial<Record<number, string>>>({})
-  const [kind, setKind] = useState<ExternalKind>('hls')
+  const [kind, setKind] = useState<ExternalKind>('video')
   const [url, setUrl] = useState('')
   const [notice, setNotice] = useState('')
   const [started, setStarted] = useState(false)
@@ -585,13 +613,19 @@ function VideoPlayer({
           const label = formatStremioStreamLabel(stream, addon.name)
           if (typeof stream.url === 'string' && /^https?:\/\//i.test(stream.url.trim())) {
             const cleanUrl = stream.url.trim()
-            rawPlayable.push({ id: `stremio-${addonIdx}-${idx}`, label, rawLabel: `${label} ${cleanUrl}`, source: { kind: inferStreamKind(cleanUrl), url: cleanUrl }, subtitle: pickBestVtt(stream.subtitles), hasProxyHeaders: Boolean(stream.behaviorHints?.proxyHeaders) })
+            rawPlayable.push({
+              id: `stremio-${addonIdx}-${idx}`,
+              label,
+              rawLabel: `${label} ${cleanUrl}`,
+              source: { kind: inferStreamKind(cleanUrl), url: cleanUrl },
+              subtitle: pickBestVtt(stream.subtitles),
+              hasProxyHeaders: Boolean(stream.behaviorHints?.proxyHeaders),
+            })
           }
         })
       })
       const safePlayable = rawPlayable.filter((item) => !isBlockedStream(item.rawLabel))
-      const filteredMp4 = pickWazaMp4Streams(safePlayable)
-      setStremioStreams(filteredMp4.length ? filteredMp4 : safePlayable)
+      setStremioStreams(rankMp4Streams(safePlayable))
       setStreamsLoading(false)
     })
     return () => controller.abort()
@@ -746,7 +780,7 @@ function VideoPlayer({
                 {canResume && <button type="button" onClick={preparePlayback} className="rounded-lg border border-white/25 bg-[#0b0c10]/90 px-3 py-1.5 text-xs font-bold text-accent">Continuar en {formatTime(initialProgress!.currentTime)}</button>}
               </div>
             ) : (
-              <p className="mx-4 rounded-lg bg-canvas/90 px-3 py-2 text-sm">{streamsLoading ? 'Buscando streams…' : 'Sin streams directos para este episodio.'}</p>
+              <p className="mx-4 rounded-lg bg-canvas/90 px-3 py-2 text-sm">{streamsLoading ? 'Buscando streams…' : 'Sin streams MP4 para este episodio.'}</p>
             )}
           </div>
           <div className="pointer-events-none absolute bottom-3 left-4">
@@ -776,7 +810,7 @@ function VideoPlayer({
       <h3 className="font-display text-2xl font-bold uppercase">Fuente y calidad</h3>
       <div className="mt-3 grid gap-3">
         <select className={playerField} value={sourceId} disabled={!options.length} onChange={(e) => { setSourceId(e.target.value); setRetriedAsHls(false); setRetriedDirect(false); if (started) preparePlayback() }}>
-          {!options.length && <option value="">{streamsLoading ? 'Buscando…' : 'Sin fuentes'}</option>}
+          {!options.length && <option value="">{streamsLoading ? 'Buscando…' : 'Sin fuentes MP4'}</option>}
           {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
         <select className={playerField} value={quality} disabled={!effectiveIsHls || levels.length < 2} onChange={(e) => { const n = Number(e.target.value); if (engine.current) engine.current.loadLevel = n; setQuality(n) }}>
@@ -792,8 +826,8 @@ function VideoPlayer({
       </div>
       <form onSubmit={addExternal} className="mt-4 grid gap-2 border-t border-line pt-4">
         <select className={playerField} value={kind} onChange={(e) => setKind(e.target.value as ExternalKind)}>
-          <option value="hls">HLS (.m3u8)</option>
           <option value="video">MP4 / WebM</option>
+          <option value="hls">HLS (.m3u8)</option>
           <option value="embed">Embed</option>
           <option value="vtt">Subtítulos (.vtt)</option>
         </select>
@@ -826,6 +860,7 @@ export default function App() {
   const search = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const addonDialog = useRef<HTMLDialogElement>(null)
+  const seededDefaultsRef = useRef(false)
 
   useEffect(() => { writeStorage(STORAGE_KEYS.savedStremio, savedStremio) }, [savedStremio])
   useEffect(() => { writeStorage(STORAGE_KEYS.history, history) }, [history])
@@ -848,6 +883,44 @@ export default function App() {
     setDismissedDefaults((prev) => prev.filter((u) => u !== addon.url))
     return addon
   }
+
+  useEffect(() => {
+    if (seededDefaultsRef.current || !DEFAULT_ADDON_URLS.length) return
+    seededDefaultsRef.current = true
+
+    const currentAddons = readStorage<Addon[]>(STORAGE_KEYS.addons, [])
+    const dismissed = readStorage<string[]>(STORAGE_KEYS.dismissedDefaults, [])
+    const missing = DEFAULT_ADDON_URLS.filter(
+      (u) => !dismissed.includes(u) && !currentAddons.some((a) => a.url === u),
+    )
+    if (!missing.length) return
+
+    let cancelled = false
+    void Promise.allSettled(
+      missing.map(async (rawUrl) => {
+        const normalized = normalizeManifestUrl(rawUrl)
+        const data = await fetchJson<unknown>(normalized.manifestUrl, proxy)
+        return parseAddon(data, normalized.manifestUrl, normalized.configureUrl)
+      }),
+    ).then((results) => {
+      if (cancelled) return
+      const installed = results
+        .filter((r): r is PromiseFulfilledResult<Addon> => r.status === 'fulfilled')
+        .map((r) => r.value)
+      if (!installed.length) return
+      setAddons((prev) => {
+        const map = new Map(prev.map((a) => [a.url, a]))
+        for (const addon of installed) {
+          if (!map.has(addon.url)) map.set(addon.url, addon)
+        }
+        return [...map.values()]
+      })
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [proxy])
 
   const activeStremioAddons = useMemo(() => addons.filter((a): a is StremioAddon => a.format === 'stremio' && a.enabled), [addons])
 
