@@ -1317,7 +1317,7 @@ export default function App() {
       {!searching && view === 'Inicio' && (
         <section className="mt-2">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-            <SectionTitle icon="clock">Episodios recientes</SectionTitle>
+            <SectionTitle icon="clock">Recientes</SectionTitle>
             <div className="ml-auto flex items-center gap-3">
               {history.length > 0 && (
                 <button type="button" onClick={clearRecentEpisodes} className="min-h-10 rounded-lg border border-line bg-panel px-3 text-sm font-bold text-muted hover:border-accent hover:text-accent">
