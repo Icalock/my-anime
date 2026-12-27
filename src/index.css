@@ -1,231 +1,171 @@
-@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --color-canvas: #000;
+  --color-panel: #141416;
+  --color-line: #29292e;
+  --color-ink: #f6f4f7;
+  --color-muted: #b4b3c0;
+  --color-accent: #ff6935;
+  --animate-enter: enter 380ms cubic-bezier(.2, .75, .25, 1) both;
+  --animate-art-in: art-in 560ms cubic-bezier(.2, .75, .25, 1) both;
+  --animate-drawer-in: drawer-in 260ms cubic-bezier(.2, .75, .25, 1) both;
+}
 
 :root {
-  color-scheme: dark;
-  --waza-bg: #0b0c0e;
-  --waza-surface: #141518;
-  --waza-surface-2: #121317;
-  --waza-border: #262930;
-  --waza-border-strong: #2f333d;
-  --waza-text: #f3f4f6;
-  --waza-muted: #9ca3af;
-  --waza-accent: #ff6b35;
+  --waza-orange: #ff6935;
+  --waza-orange-dark: 224, 77, 28;
+  --waza-bg-dark: #000000;
+  --waza-bg-light: #fbf8f7;
+  --waza-text-dark: #f6f4f7;
+  --waza-text-light: #18181b;
 }
 
-* {
-  box-sizing: border-box;
+@keyframes enter {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-html,
-body,
-#root {
-  min-height: 100%;
-  margin: 0;
-  padding: 0;
-  background: var(--waza-bg);
-  color: var(--waza-text);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+@keyframes art-in {
+  from { opacity: .45; transform: scale(1.025); }
+  to { opacity: 1; transform: scale(1); }
 }
 
-.waza-player-shell {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 16px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 310px;
-  gap: 16px;
-  align-items: start;
+@keyframes drawer-in {
+  from { opacity: .5; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
-@media (max-width: 960px) {
-  .waza-player-shell {
-    grid-template-columns: minmax(0, 1fr);
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: dark;
+    background: var(--waza-bg-dark);
+    overflow-x: hidden;
   }
-}
 
-.waza-player-main,
-.waza-source-panel {
-  min-width: 0;
-  background: var(--waza-surface);
-  border: 1px solid var(--waza-border);
-  border-radius: 16px;
-  overflow: hidden;
-}
+  body {
+    min-height: 100dvh;
+    position: relative;
+    background: transparent;
+    color: var(--waza-text-dark);
+    overflow-x: hidden;
+  }
 
-.waza-video-frame {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  background: #2b2c2f;
-}
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -10;
+    pointer-events: none;
+    background-color: var(--waza-bg-dark);
+    background-image:
+      linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.05) 0%,
+        rgba(0, 0, 0, 0.56) 52%,
+        rgba(0, 0, 0, 0.94) 100%
+      ),
+      radial-gradient(
+        circle at 50% 0%,
+        rgba(var(--waza-orange-dark), 0.34) 0%,
+        rgba(var(--waza-orange-dark), 0.11) 42%,
+        transparent 72%
+      ),
+      radial-gradient(
+        circle at 92% 0%,
+        rgba(var(--waza-orange-dark), 0.26) 0%,
+        transparent 60%
+      );
+    background-repeat: no-repeat;
+    background-size: cover;
+  }
 
-.waza-video-frame video {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
+  @media (prefers-color-scheme: light) {
+    html:not([data-theme="dark"]) {
+      color-scheme: light;
+      background: var(--waza-bg-light);
+    }
 
-.waza-episode-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--waza-border);
-  background: var(--waza-surface-2);
-  min-width: 0;
-  overflow: hidden;
-}
+    html:not([data-theme="dark"]) body {
+      color: var(--waza-text-light);
+    }
 
-.waza-nav-btn {
-  flex: 0 0 auto;
-  flex-shrink: 0;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--waza-border-strong);
-  background: #1c1f26;
-  color: #fff;
-  font-weight: 700;
-  font-size: 0.88rem;
-  cursor: pointer;
-  white-space: nowrap;
-}
+    html:not([data-theme="dark"]) body::before {
+      background-color: var(--waza-bg-light);
+      background-image:
+        linear-gradient(
+          180deg,
+          rgba(251, 248, 247, 0.05) 0%,
+          rgba(251, 248, 247, 0.68) 55%,
+          rgba(251, 248, 247, 0.98) 100%
+        ),
+        radial-gradient(
+          circle at 50% 0%,
+          rgba(255, 105, 53, 0.26) 0%,
+          rgba(255, 105, 53, 0.09) 42%,
+          transparent 70%
+        ),
+        radial-gradient(
+          circle at 92% 0%,
+          rgba(255, 105, 53, 0.18) 0%,
+          transparent 58%
+        );
+    }
+  }
 
-.waza-nav-btn:hover:not(:disabled) {
-  border-color: var(--waza-accent);
-}
+  html[data-theme="light"] {
+    color-scheme: light;
+    background: var(--waza-bg-light);
+  }
 
-.waza-nav-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
+  html[data-theme="light"] body {
+    color: var(--waza-text-light);
+  }
 
-.waza-episode-meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  text-align: center;
-}
+  html[data-theme="light"] body::before {
+    background-color: var(--waza-bg-light);
+    background-image:
+      linear-gradient(
+        180deg,
+        rgba(251, 248, 247, 0.05) 0%,
+        rgba(251, 248, 247, 0.68) 55%,
+        rgba(251, 248, 247, 0.98) 100%
+      ),
+      radial-gradient(
+        circle at 50% 0%,
+        rgba(255, 105, 53, 0.26) 0%,
+        rgba(255, 105, 53, 0.09) 42%,
+        transparent 70%
+      ),
+      radial-gradient(
+        circle at 92% 0%,
+        rgba(255, 105, 53, 0.18) 0%,
+        transparent 58%
+      );
+  }
 
-.waza-episode-title {
-  min-width: 0;
-  font-weight: 700;
-  font-size: 0.94rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  button:not(:disabled) {
+    cursor: pointer;
+  }
 
-.waza-episode-controls {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 0;
-}
+  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
 
-.waza-episode-counter {
-  font-size: 0.8rem;
-  color: var(--waza-muted);
-  white-space: nowrap;
-}
-
-.waza-source-panel {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.waza-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.waza-panel-header h2 {
-  margin: 0;
-  font-size: 0.88rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.waza-status-badge {
-  font-size: 0.74rem;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: #232730;
-  color: #e5e7eb;
-  white-space: nowrap;
-}
-
-.waza-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 0.8rem;
-  color: #cbd5e1;
-}
-
-.waza-select,
-.waza-input {
-  width: 100%;
-  min-width: 0;
-  padding: 9px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--waza-border-strong);
-  background: #0d0e11;
-  color: #fff;
-  font-size: 0.88rem;
-}
-
-.waza-select--compact {
-  width: auto;
-  max-width: 140px;
-  padding: 5px 8px;
-  font-size: 0.8rem;
-}
-
-.waza-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.85rem;
-  cursor: pointer;
-  user-select: none;
-}
-
-.waza-checkbox input {
-  accent-color: var(--waza-accent);
-}
-
-.waza-manual-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--waza-border);
-}
-
-.waza-load-btn {
-  padding: 11px 14px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--waza-accent);
-  color: #111;
-  font-weight: 800;
-  font-size: 0.92rem;
-  cursor: pointer;
-}
-
-.waza-load-btn:hover {
-  filter: brightness(1.06);
-}
-
-.waza-feedback {
-  margin: 0;
-  min-height: 1.2em;
-  font-size: 0.8rem;
-  color: #fbbf24;
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
