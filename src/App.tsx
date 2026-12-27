@@ -418,18 +418,23 @@ function isMp4StreamOption(item: PlayableStreamOption): boolean {
   return hasMp4Keyword && !isExplicitlyOtherContainer
 }
 
-function rankMp4Streams(items: PlayableStreamOption[]): PlayableStreamOption[] {
-  return items.filter(isMp4StreamOption).map((item, idx) => {
+function buildPrioritizedStreams(items: PlayableStreamOption[]): PlayableStreamOption[] {
+  const safe = items.filter((item) => !isBlockedStream(item.rawLabel) && !isBlockedStream(item.source.url))
+  const mp4Ranked = safe.filter(isMp4StreamOption).map((item, idx) => {
     const t = normalize(item.rawLabel)
     const isLatino = t.includes('latino') || t.includes('mx dub') || t.includes('mx latino') || /\bdub\b/.test(t)
     const tag = isLatino ? 'Español Latino' : 'Sub / Original'
     return {
       ...item,
-      source: { ...item.source, kind: 'video' },
+      source: { ...item.source, kind: 'video' as const },
       label: `MP4 ${tag} · ${item.label}`.slice(0, 64),
       id: item.id || `mp4-${idx}`,
     }
   })
+
+  const mp4Ids = new Set(mp4Ranked.map((m) => m.source.url))
+  const fallbacks = safe.filter((item) => !mp4Ids.has(item.source.url))
+  return [...mp4Ranked, ...fallbacks]
 }
 
 function pickBestVtt(subtitles: StremioSubtitle[] | undefined) {
@@ -611,21 +616,25 @@ function VideoPlayer({
         const { addon, streams } = res.value
         streams.forEach((stream, idx) => {
           const label = formatStremioStreamLabel(stream, addon.name)
-          if (typeof stream.url === 'string' && /^https?:\/\//i.test(stream.url.trim())) {
-            const cleanUrl = stream.url.trim()
+          const directUrl = typeof stream.url === 'string' && /^https?:\/\//i.test(stream.url.trim())
+            ? stream.url.trim()
+            : typeof stream.externalUrl === 'string' && /^https?:\/\//i.test(stream.externalUrl.trim())
+              ? stream.externalUrl.trim()
+              : ''
+          if (directUrl) {
+            const kind = stream.externalUrl && !stream.url ? 'embed' : inferStreamKind(directUrl)
             rawPlayable.push({
               id: `stremio-${addonIdx}-${idx}`,
               label,
-              rawLabel: `${label} ${cleanUrl}`,
-              source: { kind: inferStreamKind(cleanUrl), url: cleanUrl },
+              rawLabel: `${label} ${directUrl}`,
+              source: { kind, url: directUrl },
               subtitle: pickBestVtt(stream.subtitles),
               hasProxyHeaders: Boolean(stream.behaviorHints?.proxyHeaders),
             })
           }
         })
       })
-      const safePlayable = rawPlayable.filter((item) => !isBlockedStream(item.rawLabel))
-      setStremioStreams(rankMp4Streams(safePlayable))
+      setStremioStreams(buildPrioritizedStreams(rawPlayable))
       setStreamsLoading(false)
     })
     return () => controller.abort()
@@ -780,7 +789,7 @@ function VideoPlayer({
                 {canResume && <button type="button" onClick={preparePlayback} className="rounded-lg border border-white/25 bg-[#0b0c10]/90 px-3 py-1.5 text-xs font-bold text-accent">Continuar en {formatTime(initialProgress!.currentTime)}</button>}
               </div>
             ) : (
-              <p className="mx-4 rounded-lg bg-canvas/90 px-3 py-2 text-sm">{streamsLoading ? 'Buscando streams…' : 'Sin streams MP4 para este episodio.'}</p>
+              <p className="mx-4 rounded-lg bg-canvas/90 px-3 py-2 text-sm">{streamsLoading ? 'Buscando streams…' : 'Sin streams disponibles para este episodio.'}</p>
             )}
           </div>
           <div className="pointer-events-none absolute bottom-3 left-4">
@@ -810,7 +819,7 @@ function VideoPlayer({
       <h3 className="font-display text-2xl font-bold uppercase">Fuente y calidad</h3>
       <div className="mt-3 grid gap-3">
         <select className={playerField} value={sourceId} disabled={!options.length} onChange={(e) => { setSourceId(e.target.value); setRetriedAsHls(false); setRetriedDirect(false); if (started) preparePlayback() }}>
-          {!options.length && <option value="">{streamsLoading ? 'Buscando…' : 'Sin fuentes MP4'}</option>}
+          {!options.length && <option value="">{streamsLoading ? 'Buscando…' : 'Sin fuentes'}</option>}
           {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
         <select className={playerField} value={quality} disabled={!effectiveIsHls || levels.length < 2} onChange={(e) => { const n = Number(e.target.value); if (engine.current) engine.current.loadLevel = n; setQuality(n) }}>
