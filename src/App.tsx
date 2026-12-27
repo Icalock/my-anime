@@ -185,7 +185,6 @@ async function resolveEpisodeSources(
 function WazaAnimePlayer() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const requestSeqRef = useRef(0);
-  const sourcesCacheRef = useRef>(new Map());
   const stallTimerRef = useRef<number | null>(null);
   const fallbackAttemptedRef = useRef<Set<string>>(new Set());
 
@@ -200,6 +199,7 @@ function WazaAnimePlayer() {
   );
   const [episodeIndex, setEpisodeIndex] = useState<number>(() => getInitialEpisodeFromUrl());
 
+  const [sourcesCache, setSourcesCache] = useState<Record<string, VideoSource[]>>({});
   const [sources, setSources] = useState<VideoSource[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
   const [selectedVariant, setSelectedVariant] = useState<string>("Original");
@@ -292,9 +292,9 @@ function WazaAnimePlayer() {
     if (!currentEpisode) return;
 
     const epKey = currentEpisode.id;
-    const cached = sourcesCacheRef.current.get(epKey);
+    const cached = sourcesCache?.[epKey];
 
-    if (cached && cached.length > 0) {
+    if (Array.isArray(cached) && cached.length > 0) {
       setSources(cached);
       const first = cached[0];
       setSelectedSourceId(first.id);
@@ -316,7 +316,7 @@ function WazaAnimePlayer() {
         setIsSearching(false);
 
         if (found.length > 0) {
-          sourcesCacheRef.current.set(epKey, found);
+          setSourcesCache((prev) => ({ ...(prev ?? {}), [epKey]: found }));
           setSources(found);
           const first = found[0];
           setSelectedSourceId(first.id);
@@ -334,7 +334,7 @@ function WazaAnimePlayer() {
       });
 
     return () => controller.abort();
-  }, [currentEpisode, useProxy, loadIntoVideo]);
+  }, [currentEpisode, sourcesCache, useProxy, loadIntoVideo]);
 
   const handleVideoError = () => {
     const clean = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
