@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface EpisodeOption {
   id: string;
@@ -36,6 +36,43 @@ interface MetaResponse {
   };
 }
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class PlayerErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: "" };
+
+  static getDerivedStateFromError(err: unknown): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: err instanceof Error ? err.message : "Error inesperado en la interfaz."
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <main className="mx-auto max-w-2xl p-6 text-zinc-100">
+          <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-5">
+            <h1 className="text-base font-bold text-orange-400">WazaAnime</h1>
+            <p className="text-sm text-zinc-300">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, message: "" })}
+              className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-bold text-zinc-950"
+            >
+              Reintentar
+            </button>
+          </div>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const KITSU_BASE = "https://anime-kitsu.strem.fun";
 const STREAM_ENDPOINTS = [
   "https://www.anime-layom-test.tech/stream/anime",
@@ -55,14 +92,22 @@ function inferFormat(url: string, fallback: "hls" | "mp4" = "mp4"): "hls" | "mp4
 }
 
 function getAnimeIdFromUrl(): string {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("anime") || params.get("id") || "kitsu:12";
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("anime") || params.get("id") || "kitsu:12";
+  } catch {
+    return "kitsu:12";
+  }
 }
 
 function getInitialEpisodeFromUrl(): number {
-  const params = new URLSearchParams(window.location.search);
-  const raw = Number(params.get("ep") || params.get("episode") || "1");
-  return Number.isFinite(raw) && raw > 0 ? raw - 1 : 0;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = Number(params.get("ep") || params.get("episode") || "1");
+    return Number.isFinite(raw) && raw > 0 ? raw - 1 : 0;
+  } catch {
+    return 0;
+  }
 }
 
 async function fetchAnimeMeta(
@@ -118,8 +163,7 @@ async function resolveEpisodeSources(
 
         const format = inferFormat(rawUrl, "mp4");
         const label =
-          item.name?.trim() ||
-          (format === "mp4" ? "MP4 Japonés (Sub Latino)" : "HLS Stream");
+          item.name?.trim() || (format === "mp4" ? "MP4 Japonés (Sub Latino)" : "HLS Stream");
         const variant = item.title?.trim() || "Original";
 
         collected.push({
@@ -138,12 +182,12 @@ async function resolveEpisodeSources(
   return collected;
 }
 
-export default function App() {
+function WazaAnimePlayer() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const requestSeqRef = useRef(0);
   const sourcesCacheRef = useRef>(new Map());
   const stallTimerRef = useRef<number | null>(null);
-  const directFallbackDoneRef = useRef<string>("");
+  const fallbackAttemptedRef = useRef<Set<string>>(new Set());
 
   const animeId = useMemo(() => getAnimeIdFromUrl(), []);
   const [description, setDescription] = useState<string>("");
@@ -191,7 +235,7 @@ export default function App() {
   }, []);
 
   const loadIntoVideo = useCallback(
-    (rawUrl: string, format: "hls" | "mp4", proxyEnabled: boolean, allowFallback: boolean) => {
+    (rawUrl: string, format: "hls" | "mp4", proxyEnabled: boolean, scheduleFallback: boolean) => {
       const clean = rawUrl.trim();
       if (!clean) return;
 
@@ -204,17 +248,16 @@ export default function App() {
       const el = videoRef.current;
       if (el) {
         el.pause();
-        el.removeAttribute("src");
         el.src = finalUrl;
         el.load();
       }
 
-      if (proxyEnabled && allowFallback) {
+      if (proxyEnabled && scheduleFallback) {
         stallTimerRef.current = window.setTimeout(() => {
           const videoEl = videoRef.current;
           if (!videoEl || videoEl.readyState >= 2) return;
-          if (directFallbackDoneRef.current === clean) return;
-          directFallbackDoneRef.current = clean;
+          if (fallbackAttemptedRef.current.has(clean)) return;
+          fallbackAttemptedRef.current.add(clean);
           setUseProxy(false);
           videoEl.pause();
           videoEl.src = clean;
@@ -225,9 +268,7 @@ export default function App() {
     [clearStallTimer]
   );
 
-  useEffect(() => {
-    return () => clearStallTimer();
-  }, [clearStallTimer]);
+  useEffect(() => () => clearStallTimer(), [clearStallTimer]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -299,8 +340,8 @@ export default function App() {
     const clean = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
     const fmt = manualUrl.trim() ? manualFormat : activeSource?.format ?? "mp4";
 
-    if (useProxy && clean && directFallbackDoneRef.current !== clean) {
-      directFallbackDoneRef.current = clean;
+    if (useProxy && clean && !fallbackAttemptedRef.current.has(clean)) {
+      fallbackAttemptedRef.current.add(clean);
       setUseProxy(false);
       loadIntoVideo(clean, fmt, false, false);
       return;
@@ -412,18 +453,18 @@ export default function App() {
             </div>
           ) : null}
 
-          <div className="flex min-w-0 items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-900/90 px-4 py-3">
+          <div className="waza-episode-bar justify-between border-t border-zinc-800 bg-zinc-900/90 px-4 py-3">
             <button
               type="button"
               disabled={!canPrev}
               onClick={() => canPrev && setEpisodeIndex(safeIndex - 1)}
-              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm font-semibold disabled:opacity-40"
+              className="waza-nav-btn rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm font-semibold disabled:opacity-40"
             >
               &lt; Anterior
             </button>
 
-            <div className="min-w-0 flex-1 text-center">
-              <div className="truncate text-sm font-bold">
+            <div className="waza-episode-meta text-center">
+              <div className="waza-episode-title text-sm font-bold">
                 {currentEpisode?.title ?? `Episodio ${safeIndex + 1}`}
               </div>
               <div className="text-xs text-zinc-400">
@@ -435,7 +476,7 @@ export default function App() {
               type="button"
               disabled={!canNext}
               onClick={() => canNext && setEpisodeIndex(safeIndex + 1)}
-              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm font-semibold disabled:opacity-40"
+              className="waza-nav-btn rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm font-semibold disabled:opacity-40"
             >
               Siguiente &gt;
             </button>
@@ -530,5 +571,13 @@ export default function App() {
         {inMyList ? "En mi lista" : "+ Añadir a mi lista"}
       </button>
     </main>
+  );
+}
+
+export default function App() {
+  return (
+    <PlayerErrorBoundary>
+      <WazaAnimePlayer />
+    </PlayerErrorBoundary>
   );
 }
