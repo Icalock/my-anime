@@ -951,6 +951,18 @@ export default function App() {
   const searching = Boolean(query.trim())
   const filteredItems = (view === 'Mi lista' ? savedStremio : stremioCatalog).filter((item) => view === 'Mi lista' || matchesSelectedGenre(item.genres, genre))
 
+  const trendingItems = useMemo(() => {
+    return [...stremioCatalog]
+      .sort((a, b) => (Number(b.imdbRating) || 0) - (Number(a.imdbRating) || 0))
+      .slice(0, 6)
+  }, [stremioCatalog])
+
+  const recommendedItems = useMemo(() => {
+    const trendingKeys = new Set(trendingItems.map(stremioKey))
+    const rest = stremioCatalog.filter((item) => !trendingKeys.has(stremioKey(item)))
+    return (rest.length >= 6 ? rest : stremioCatalog).slice(0, 6)
+  }, [stremioCatalog, trendingItems])
+
   const searchItems = useMemo(() => {
     if (!searching) return []
     const q = normalize(query.trim())
@@ -1027,57 +1039,97 @@ export default function App() {
 
     <main className="mx-auto max-w-[1440px] px-3 pt-4 pb-12 sm:px-8 sm:pt-6 lg:px-12">
       {!searching && view === 'Inicio' && (
-        <section className="mb-8 rounded-2xl border border-line bg-panel p-5 sm:p-7 motion-safe:animate-enter">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-extrabold tracking-widest text-accent uppercase">Hecho por mí</p>
-              <h1 className="mt-1 font-display text-4xl leading-none font-extrabold uppercase sm:text-5xl">Bienvenido a WazaAnime</h1>
-              <p className="mt-2 text-sm text-muted">Catálogo por extensiones, progreso de episodios y reanudación automática.</p>
+        <>
+          <section className="mb-8 rounded-2xl border border-line bg-panel p-5 sm:p-7 motion-safe:animate-enter">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-extrabold tracking-widest text-accent uppercase">Hecho por mí</p>
+                <h1 className="mt-1 font-display text-4xl leading-none font-extrabold uppercase sm:text-5xl">Bienvenido a WazaAnime</h1>
+                <p className="mt-2 text-sm text-muted">Catálogo por extensiones, progreso de episodios y reanudación automática.</p>
+              </div>
+              <a
+                href="https://instagram.com/dj.waza"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]"
+              >
+                Seguime en IG @dj.waza <Icon name="external" size={15} />
+              </a>
             </div>
-            <a
-              href="https://instagram.com/dj.waza"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]"
-            >
-              Seguime en IG @dj.waza <Icon name="external" size={15} />
-            </a>
-          </div>
-        </section>
-      )}
+          </section>
 
-      {!searching && view === 'Inicio' && (
-        <section className="mt-2">
-          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-            <SectionTitle icon="clock">Recientes</SectionTitle>
-            <div className="ml-auto flex items-center gap-3">
-              {history.length > 0 && (
-                <button type="button" onClick={clearRecent} className="min-h-10 rounded-lg border border-line bg-panel px-3 text-sm font-bold text-muted hover:border-accent hover:text-accent">
-                  Limpiar
-                </button>
-              )}
-              <button type="button" onClick={() => navigate('Explorar')} className="flex min-h-11 items-center gap-2 text-sm font-bold text-accent hover:text-[#ffab8b]">Ver catálogo <Icon name="arrow" size={16} /></button>
+          <section className="mt-2">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
+              <SectionTitle icon="clock">Recientes</SectionTitle>
+              <div className="ml-auto flex items-center gap-3">
+                {history.length > 0 && (
+                  <button type="button" onClick={clearRecent} className="min-h-10 rounded-lg border border-line bg-panel px-3 text-sm font-bold text-muted hover:border-accent hover:text-accent">
+                    Limpiar
+                  </button>
+                )}
+                <button type="button" onClick={() => navigate('Explorar')} className="flex min-h-11 items-center gap-2 text-sm font-bold text-accent hover:text-[#ffab8b]">Ver catálogo <Icon name="arrow" size={16} /></button>
+              </div>
             </div>
-          </div>
-          {history.length > 0 ? (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
-              {history.map((item) => (
-                <StremioPosterCard
-                  key={stremioKey(item)}
-                  item={item}
-                  open={() => openStremio(item)}
-                  saved={isStremioSaved(item)}
-                  progress={progressMap[stremioKey(item)]}
-                  showEpisodeBadge
-                />
-              ))}
+            {history.length > 0 ? (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
+                {history.map((item) => (
+                  <StremioPosterCard
+                    key={stremioKey(item)}
+                    item={item}
+                    open={() => openStremio(item)}
+                    saved={isStremioSaved(item)}
+                    progress={progressMap[stremioKey(item)]}
+                    showEpisodeBadge
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-line bg-panel px-6 py-10 text-center text-muted">
+                Aún no has visto ningún anime, empieza a ver para que aparezcan aquí.
+              </div>
+            )}
+          </section>
+
+          <section className="mt-9 border-t border-line pt-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <SectionTitle icon="flame">Tendencias</SectionTitle>
+              <button type="button" onClick={() => navigate('Explorar')} className="flex min-h-11 items-center gap-2 text-sm font-bold text-accent hover:text-[#ffab8b]">Ver todo <Icon name="arrow" size={16} /></button>
             </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-line bg-panel px-6 py-10 text-center text-muted">
-              Aún no has visto ningún anime, empieza a ver para que aparezcan aquí.
+            {catalogLoading && !trendingItems.length ? (
+              <p className="text-sm text-muted">Cargando tendencias…</p>
+            ) : trendingItems.length > 0 ? (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
+                {trendingItems.map((item) => (
+                  <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} progress={progressMap[stremioKey(item)]} />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-line bg-panel px-6 py-8 text-center text-muted">
+                Activá una extensión desde Extensiones para ver tendencias.
+              </div>
+            )}
+          </section>
+
+          <section className="mt-9 border-t border-line pt-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <SectionTitle icon="star">Recomendados</SectionTitle>
+              <button type="button" onClick={() => navigate('Explorar')} className="flex min-h-11 items-center gap-2 text-sm font-bold text-accent hover:text-[#ffab8b]">Explorar <Icon name="arrow" size={16} /></button>
             </div>
-          )}
-        </section>
+            {catalogLoading && !recommendedItems.length ? (
+              <p className="text-sm text-muted">Cargando recomendados…</p>
+            ) : recommendedItems.length > 0 ? (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
+                {recommendedItems.map((item) => (
+                  <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} progress={progressMap[stremioKey(item)]} />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-line bg-panel px-6 py-8 text-center text-muted">
+                Activá una extensión desde Extensiones para ver recomendados.
+              </div>
+            )}
+          </section>
+        </>
       )}
 
       {searching && (
@@ -1091,8 +1143,8 @@ export default function App() {
         </section>
       )}
 
-      {!searching && (
-        <section className={`${view === 'Inicio' ? 'mt-9 border-t border-line pt-5' : 'mt-2'}`}>
+      {!searching && view !== 'Inicio' && (
+        <section className="mt-2">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <SectionTitle icon={view === 'Mi lista' ? 'bookmark' : 'addon'}>
               {view === 'Mi lista' ? `Mi lista (${filteredItems.length})` : `Catálogo de extensiones (${filteredItems.length})`}
