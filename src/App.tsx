@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 
+const IPA_DOWNLOAD_URL = '/WazaAnime.ipa'
+
 const paths: Record<string, ReactNode> = {
   flame: <path d="M12 22c-4.4 0-7-2.9-7-6.5 0-2.9 1.5-5 3.3-6.6-.1 2 1.1 3 1.1 3C12 8.7 12.9 5 12 2c3.7 2.9 5.2 6.1 5.2 9.1.8-.5 1.3-1.3 1.5-2.3 1.4 1.8 2.3 4 2.3 6.5 0 4.2-3.1 6.7-7.1 6.7 1.5-.9 2.3-2.1 2.3-3.7 0-2-1.5-3.4-3.1-4.9.1 1.7-.8 3-1.8 4.3-1.2 1.6-.7 3.3.7 4.3Z" fill="currentColor" stroke="none" />,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></>,
@@ -16,6 +18,8 @@ const paths: Record<string, ReactNode> = {
   addon: <path d="M20 9h-3V6a2 2 0 0 0-4 0v3H9V6a2 2 0 0 0-4 0v3H3v4h3a2 2 0 0 1 0 4H3v4h6v-3a2 2 0 0 1 4 0v3h7v-4h-3a2 2 0 0 1 0-4h3Z" />,
   external: <><path d="M14 4h6v6" /><path d="M10 14 20 4" /><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5" /></>,
   copy: <><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
+  apple: <path d="M16.6 13c0-2.1 1.7-3.1 1.8-3.2-1-1.4-2.5-1.6-3-1.7-1.3-.1-2.5.8-3.1.8-.7 0-1.7-.7-2.8-.7-1.4 0-2.7.8-3.5 2.1-1.5 2.6-.4 6.4 1.1 8.5.7 1 1.6 2.1 2.7 2.1 1.1 0 1.5-.7 2.8-.7 1.3 0 1.7.7 2.8.7 1.2 0 1.9-1 2.6-2 .8-1.2 1.2-2.4 1.2-2.5-.1 0-2.1-.8-2.1-3.6ZM14.4 6.5c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.5.6-1 1.6-.9 2.6 1 .1 2-.5 2.6-1.2Z" fill="currentColor" stroke="none" />,
+  android: <><path d="M7 10h10v6.5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10Z" /><path d="M8.5 10a3.5 3.5 0 0 1 7 0" /><path d="m9.5 6.8-1.2-2M14.5 6.8l1.2-2" /><circle cx="10.3" cy="8.3" r=".7" fill="currentColor" stroke="none" /><circle cx="13.7" cy="8.3" r=".7" fill="currentColor" stroke="none" /><path d="M4.5 11v4.5M19.5 11v4.5M10 18.5V21M14 18.5V21" /></>,
 }
 
 const STORAGE_KEYS = {
@@ -981,14 +985,33 @@ export default function App() {
                 </h1>
                 <p className="mt-2 text-sm text-muted">Catálogo, progreso de episodios y reanudación automática.</p>
               </div>
-              <a
-                href="https://instagram.com/dj.waza"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]"
-              >
-                Seguime en ig · enterate de mis actualizaciones <Icon name="external" size={15} />
-              </a>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <a
+                  href={IPA_DOWNLOAD_URL}
+                  download="WazaAnime.ipa"
+                  className="flex min-h-11 items-center gap-2 rounded-xl border border-white/15 bg-canvas px-4 text-sm font-bold text-ink transition-colors hover:border-accent hover:text-accent"
+                >
+                  <span className="text-accent"><Icon name="apple" size={18} /></span>
+                  Descargar en iOS
+                </a>
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="flex min-h-11 cursor-not-allowed items-center gap-2 rounded-xl border border-line bg-canvas/70 px-4 text-sm font-bold text-muted opacity-75"
+                >
+                  <Icon name="android" size={18} />
+                  Próximamente
+                </button>
+                <a
+                  href="https://instagram.com/dj.waza"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]"
+                >
+                  Seguime en ig · enterate de mis actualizaciones <Icon name="external" size={15} />
+                </a>
+              </div>
             </div>
           </section>
 
