@@ -979,7 +979,7 @@ export default function App() {
                 <h1 className="mt-1 font-display text-4xl leading-none font-extrabold uppercase sm:text-5xl">
                   Bienvenido a WAZA <span className="text-accent">ANIMES</span>
                 </h1>
-                <p className="mt-2 text-sm text-muted">Catálogo por extensiones, progreso de episodios y reanudación automática.</p>
+                <p className="mt-2 text-sm text-muted">Catálogo, progreso de episodios y reanudación automática.</p>
               </div>
               <a
                 href="https://instagram.com/dj.waza"
@@ -987,7 +987,7 @@ export default function App() {
                 rel="noopener noreferrer"
                 className="flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]"
               >
-                Seguime en IG @dj.waza <Icon name="external" size={15} />
+                Seguime en ig · enterate de mis actualizaciones <Icon name="external" size={15} />
               </a>
             </div>
           </section>
