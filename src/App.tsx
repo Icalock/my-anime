@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface EpisodeOption {
   id: string;
@@ -34,43 +34,6 @@ interface MetaResponse {
       episode?: number;
     }>;
   };
-}
-
-interface ErrorBoundaryState {
-  hasError: boolean;
-  message: string;
-}
-
-class PlayerErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { hasError: false, message: "" };
-
-  static getDerivedStateFromError(err: unknown): ErrorBoundaryState {
-    return {
-      hasError: true,
-      message: err instanceof Error ? err.message : "Error inesperado en la interfaz."
-    };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <main className="mx-auto max-w-2xl p-6 text-zinc-100">
-          <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-5">
-            <h1 className="text-base font-bold text-orange-400">WazaAnime</h1>
-            <p className="text-sm text-zinc-300">{this.state.message}</p>
-            <button
-              type="button"
-              onClick={() => this.setState({ hasError: false, message: "" })}
-              className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-bold text-zinc-950"
-            >
-              Reintentar
-            </button>
-          </div>
-        </main>
-      );
-    }
-    return this.props.children;
-  }
 }
 
 const KITSU_BASE = "https://anime-kitsu.strem.fun";
@@ -163,7 +126,7 @@ async function resolveEpisodeSources(
 
         const format = inferFormat(rawUrl, "mp4");
         const label =
-          item.name?.trim() || (format === "mp4" ? "MP4 Japonés (Sub Latino)" : "HLS Stream");
+          item.name?.trim() || (format === "mp4" ? "AnimeAV1 MP4Upload" : "HLS Stream");
         const variant = item.title?.trim() || "Original";
 
         collected.push({
@@ -182,11 +145,11 @@ async function resolveEpisodeSources(
   return collected;
 }
 
-function WazaAnimePlayer() {
+export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const requestSeqRef = useRef(0);
+  const cacheRef = useRef<Record<string, VideoSource[]>>({});
   const stallTimerRef = useRef<number | null>(null);
-  const fallbackAttemptedRef = useRef<Set<string>>(new Set());
 
   const animeId = useMemo(() => getAnimeIdFromUrl(), []);
   const [description, setDescription] = useState<string>("");
@@ -199,20 +162,15 @@ function WazaAnimePlayer() {
   );
   const [episodeIndex, setEpisodeIndex] = useState<number>(() => getInitialEpisodeFromUrl());
 
-  const [sourcesCache, setSourcesCache] = useState<Record<string, VideoSource[]>>({});
   const [sources, setSources] = useState<VideoSource[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
   const [selectedVariant, setSelectedVariant] = useState<string>("Original");
   const [isSearching, setIsSearching] = useState<boolean>(false);
 
   const [useProxy, setUseProxy] = useState<boolean>(true);
-  const [manualFormat, setManualFormat] = useState<"hls" | "mp4">("hls");
+  const [manualFormat, setManualFormat] = useState<"hls" | "mp4">("mp4");
   const [manualUrl, setManualUrl] = useState<string>("");
   const [inMyList, setInMyList] = useState<boolean>(false);
-
-  const [videoError, setVideoError] = useState<string>("");
-  const [activeRawUrl, setActiveRawUrl] = useState<string>("");
-  const [copiedLink, setCopiedLink] = useState<boolean>(false);
 
   const safeIndex = Math.min(Math.max(episodeIndex, 0), Math.max(episodes.length - 1, 0));
   const currentEpisode = episodes[safeIndex];
@@ -235,15 +193,11 @@ function WazaAnimePlayer() {
   }, []);
 
   const loadIntoVideo = useCallback(
-    (rawUrl: string, format: "hls" | "mp4", proxyEnabled: boolean, scheduleFallback: boolean) => {
+    (rawUrl: string, format: "hls" | "mp4", proxyEnabled: boolean, allowFallback: boolean) => {
       const clean = rawUrl.trim();
       if (!clean) return;
 
       clearStallTimer();
-      setVideoError("");
-      setCopiedLink(false);
-      setActiveRawUrl(clean);
-
       const finalUrl = proxyEnabled ? buildProxyUrl(clean, format) : clean;
       const el = videoRef.current;
       if (el) {
@@ -252,12 +206,10 @@ function WazaAnimePlayer() {
         el.load();
       }
 
-      if (proxyEnabled && scheduleFallback) {
+      if (proxyEnabled && allowFallback) {
         stallTimerRef.current = window.setTimeout(() => {
           const videoEl = videoRef.current;
           if (!videoEl || videoEl.readyState >= 2) return;
-          if (fallbackAttemptedRef.current.has(clean)) return;
-          fallbackAttemptedRef.current.add(clean);
           setUseProxy(false);
           videoEl.pause();
           videoEl.src = clean;
@@ -280,11 +232,7 @@ function WazaAnimePlayer() {
           setEpisodeIndex((prev) => Math.min(prev, list.length - 1));
         }
       })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          console.warn("Meta fallback:", err);
-        }
-      });
+      .catch(() => {});
     return () => controller.abort();
   }, [animeId]);
 
@@ -292,7 +240,8 @@ function WazaAnimePlayer() {
     if (!currentEpisode) return;
 
     const epKey = currentEpisode.id;
-    const cached = sourcesCache?.[epKey];
+    const store = cacheRef.current ?? (cacheRef.current = {});
+    const cached = store[epKey];
 
     if (Array.isArray(cached) && cached.length > 0) {
       setSources(cached);
@@ -308,47 +257,36 @@ function WazaAnimePlayer() {
     const controller = new AbortController();
     const seq = ++requestSeqRef.current;
     setIsSearching(true);
-    setVideoError("");
 
     resolveEpisodeSources(currentEpisode, controller.signal)
       .then((found) => {
         if (seq !== requestSeqRef.current) return;
         setIsSearching(false);
-
         if (found.length > 0) {
-          setSourcesCache((prev) => ({ ...(prev ?? {}), [epKey]: found }));
+          store[epKey] = found;
           setSources(found);
           const first = found[0];
           setSelectedSourceId(first.id);
           setSelectedVariant(first.variant);
           setManualFormat(first.format);
           loadIntoVideo(first.url, first.format, useProxy, useProxy);
-        } else {
-          setSources([]);
-          setSelectedSourceId("");
         }
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (controller.signal.aborted || seq !== requestSeqRef.current) return;
         setIsSearching(false);
       });
 
     return () => controller.abort();
-  }, [currentEpisode, sourcesCache, useProxy, loadIntoVideo]);
+  }, [currentEpisode, useProxy, loadIntoVideo]);
 
   const handleVideoError = () => {
-    const clean = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
+    const clean = (manualUrl.trim() || activeSource?.url || "").trim();
     const fmt = manualUrl.trim() ? manualFormat : activeSource?.format ?? "mp4";
-
-    if (useProxy && clean && !fallbackAttemptedRef.current.has(clean)) {
-      fallbackAttemptedRef.current.add(clean);
+    if (useProxy && clean) {
       setUseProxy(false);
       loadIntoVideo(clean, fmt, false, false);
-      return;
     }
-
-    clearStallTimer();
-    setVideoError("No se pudo cargar el vídeo.");
   };
 
   const handleSourceChange = (id: string) => {
@@ -386,23 +324,6 @@ function WazaAnimePlayer() {
     loadIntoVideo(clean, manualFormat, useProxy, useProxy);
   };
 
-  const handleCopyLink = async () => {
-    const target = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
-    if (!target) return;
-    try {
-      await navigator.clipboard.writeText(target);
-      setCopiedLink(true);
-    } catch {
-      setCopiedLink(false);
-    }
-  };
-
-  const handleOpenDirect = () => {
-    const target = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
-    if (!target) return;
-    window.open(target, "_blank", "noopener,noreferrer");
-  };
-
   const canPrev = safeIndex > 0;
   const canNext = episodes.length > 0 && safeIndex < episodes.length - 1;
 
@@ -418,40 +339,12 @@ function WazaAnimePlayer() {
               controls
               playsInline
               preload="metadata"
-              onLoadedMetadata={() => {
-                clearStallTimer();
-                setVideoError("");
-              }}
-              onCanPlay={() => {
-                clearStallTimer();
-                setVideoError("");
-              }}
+              onLoadedMetadata={() => clearStallTimer()}
+              onCanPlay={() => clearStallTimer()}
               onError={handleVideoError}
               className="h-full w-full"
             />
           </div>
-
-          {videoError ? (
-            <div className="space-y-2.5 border-t border-zinc-800 bg-zinc-950 px-4 py-3">
-              <p className="text-sm text-zinc-200">{videoError}</p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm font-semibold hover:border-zinc-500"
-                >
-                  {copiedLink ? "Enlace copiado" : "Copiar enlace"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenDirect}
-                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm font-semibold hover:border-zinc-500"
-                >
-                  Abrir directo
-                </button>
-              </div>
-            </div>
-          ) : null}
 
           <div className="waza-episode-bar justify-between border-t border-zinc-800 bg-zinc-900/90 px-4 py-3">
             <button
@@ -484,14 +377,9 @@ function WazaAnimePlayer() {
         </div>
 
         <aside className="min-w-0 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/80 p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold tracking-wider text-zinc-200 uppercase">
-              FUENTE Y CALIDAD
-            </h2>
-            {isSearching && sources.length > 0 ? (
-              <span className="text-[11px] text-orange-400">Actualizando</span>
-            ) : null}
-          </div>
+          <h2 className="text-xs font-bold tracking-wider text-zinc-200 uppercase">
+            FUENTE Y CALIDAD
+          </h2>
 
           <select
             aria-label="Fuente"
@@ -571,13 +459,5 @@ function WazaAnimePlayer() {
         {inMyList ? "En mi lista" : "+ Añadir a mi lista"}
       </button>
     </main>
-  );
-}
-
-export default function App() {
-  return (
-    <PlayerErrorBoundary>
-      <WazaAnimePlayer />
-    </PlayerErrorBoundary>
   );
 }
