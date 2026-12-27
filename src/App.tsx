@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 
 const IPA_DOWNLOAD_URL = '/WazaAnime.ipa'
 const PREFERRED_ADDON_NAME = 'Anime Kitsu'
@@ -277,9 +277,10 @@ function applyProxy(targetUrl: string, proxy: string) {
   return `${trimmed.replace(/\/+$/, '')}/${targetUrl}`
 }
 
-async function fetchJson<T>(targetUrl: string, proxy: string, timeoutMs = 12000): Promise<T> {
+async function fetchJson<T>(targetUrl: string, proxy: string, timeoutMs = 12000, signal?: AbortSignal): Promise<T> {
   const finalUrl = applyProxy(targetUrl, proxy)
-  const response = await fetch(finalUrl, { credentials: 'omit', redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) })
+  const combinedSignal = signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs)
+  const response = await fetch(finalUrl, { credentials: 'omit', redirect: 'follow', signal: combinedSignal })
   if (!response.ok) throw new Error(`Error ${response.status}`)
   return (await response.json()) as T
 }
@@ -512,6 +513,7 @@ function VideoPlayer({
   const [levels, setLevels] = useState<{ index: number; label: string }[]>([])
   const [quality, setQuality] = useState(-1)
   const [retriedAsHls, setRetriedAsHls] = useState(false)
+  const [retriedDirect, setRetriedDirect] = useState(false)
   const [stremioStreams, setStremioStreams] = useState<PlayableStreamOption[]>([])
   const [streamsLoading, setStreamsLoading] = useState(false)
   const [translatedEpTitle, setTranslatedEpTitle] = useState('')
@@ -534,21 +536,26 @@ function VideoPlayer({
   const displayEpTitle = translatedEpTitle || current.title
   const count = stremio.episodes.length
 
+  const addonKey = useMemo(
+    () => stremio.addons.filter((a) => a.enabled).map((a) => `${a.url}|${a.enabled}`).join(';'),
+    [stremio.addons],
+  )
+
   useEffect(() => {
     if (!activeStremioEp) return
-    let cancelled = false
+    const controller = new AbortController()
     const compatible = stremio.addons.filter((addon) => addon.enabled && supportsResource(addon.manifest, 'stream', stremio.type, activeStremioEp.id))
     setStremioStreams([])
-    if (!compatible.length) return
+    if (!compatible.length) { setStreamsLoading(false); return }
     setStreamsLoading(true)
     const path = `stream/${encodeURIComponent(stremio.type)}/${encodeURIComponent(activeStremioEp.id)}.json`
     void Promise.allSettled(
       compatible.map(async (addon) => {
-        const data = await fetchJson<{ streams?: StremioStream[] }>(stremioEndpoint(addon.url, path), stremio.proxy, 15000)
+        const data = await fetchJson<{ streams?: StremioStream[] }>(stremioEndpoint(addon.url, path), stremio.proxy, 15000, controller.signal)
         return { addon, streams: Array.isArray(data.streams) ? data.streams : [] }
       }),
     ).then((results) => {
-      if (cancelled) return
+      if (controller.signal.aborted) return
       const rawPlayable: PlayableStreamOption[] = []
       results.forEach((res, addonIdx) => {
         if (res.status !== 'fulfilled') return
@@ -566,13 +573,16 @@ function VideoPlayer({
       setStremioStreams(filteredMp4.length ? filteredMp4 : safePlayable)
       setStreamsLoading(false)
     })
-    return () => { cancelled = true }
-  }, [stremio, activeStremioEp])
+    return () => controller.abort()
+  }, [stremio.type, stremio.proxy, addonKey, activeStremioEp?.id])
 
-  const options = [
-    ...stremioStreams.map((s) => ({ id: s.id, label: s.label, source: s.source, subtitle: s.subtitle })),
-    ...(custom[chapter] ? [{ id: 'custom', label: 'Fuente externa', source: custom[chapter], subtitle: undefined }] : []),
-  ]
+  const options = useMemo(
+    () => [
+      ...stremioStreams.map((s) => ({ id: s.id, label: s.label, source: s.source, subtitle: s.subtitle })),
+      ...(custom[chapter] ? [{ id: 'custom', label: 'Fuente externa', source: custom[chapter], subtitle: undefined }] : []),
+    ],
+    [stremioStreams, custom, chapter],
+  )
   const activeOption = options.find((o) => o.id === choice) ?? options[0]
   const sourceId = activeOption?.id ?? ''
   const selected = activeOption?.source
@@ -580,15 +590,15 @@ function VideoPlayer({
   const isEmbed = selected?.kind === 'embed'
   const effectiveUrl = useMemo(() => {
     if (!rawUrl || isEmbed) return rawUrl
-    if (useProxyForVideo && stremio.proxy) return applyProxy(rawUrl, stremio.proxy)
+    if (useProxyForVideo && stremio.proxy && !retriedDirect) return applyProxy(rawUrl, stremio.proxy)
     return rawUrl
-  }, [rawUrl, isEmbed, useProxyForVideo, stremio.proxy])
+  }, [rawUrl, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect])
 
   const effectiveIsHls = Boolean(selected && !isEmbed && (selected.kind === 'hls' || retriedAsHls))
   const allowHlsFallback = Boolean(selected && selected.kind === 'video' && !retriedAsHls && !/\.(mp4|webm|ogg|mov)(?:$|\?|#)/i.test(rawUrl))
   const subtitles = track[chapter] ?? activeOption?.subtitle
 
-  function emitProgress(force = false, overrideIndex?: number, overrideEp?: StremioVideo) {
+  const emitProgress = useCallback((force = false, overrideIndex?: number, overrideEp?: StremioVideo) => {
     if (!onProgress) return
     const idx = overrideIndex ?? chapter
     const ep = overrideEp ?? stremio.episodes[idx]
@@ -600,11 +610,11 @@ function VideoPlayer({
     if (!force && now - lastSavedAtRef.current < 2500) return
     lastSavedAtRef.current = now
     onProgress({ episodeIndex: idx, episodeId: ep.id, episodeLabel: episodeDisplayLabel(ep, idx), currentTime, duration, sourceId: sourceId || undefined, updatedAt: now })
-  }
+  }, [onProgress, chapter, stremio.episodes, initialProgress, sourceId])
 
   useEffect(() => {
     if (activeStremioEp && onProgress) emitProgress(true, chapter, activeStremioEp)
-  }, [activeStremioEp?.id, chapter])
+  }, [activeStremioEp?.id, chapter, emitProgress, onProgress])
 
   useEffect(() => {
     const element = video.current
@@ -615,6 +625,7 @@ function VideoPlayer({
 
     const failed = () => {
       if (disposed) return
+      if (useProxyForVideo && stremio.proxy && !retriedDirect) { setRetriedDirect(true); return }
       if (allowHlsFallback) { setRetriedAsHls(true); return }
       setLoading(false)
       setError('No se pudo cargar el vídeo.')
@@ -622,6 +633,7 @@ function VideoPlayer({
     const ready = () => {
       if (disposed) return
       setLoading(false)
+      setError('')
       if (!resumeAppliedRef.current && initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && (!Number.isFinite(element.duration) || initialProgress.currentTime < element.duration - 5)) {
         resumeAppliedRef.current = true
         try { element.currentTime = initialProgress.currentTime } catch { /* ignore */ }
@@ -665,16 +677,16 @@ function VideoPlayer({
       element.removeAttribute('src')
       element.load()
     }
-  }, [effectiveUrl, effectiveIsHls, sourceId, started, subtitles, allowHlsFallback, isEmbed])
+  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, chapter, initialProgress, emitProgress])
 
   function preparePlayback() {
-    setLevels([]); setQuality(-1); setError(''); setRetriedAsHls(false); setLoading(!isEmbed); setStarted(true)
+    setLevels([]); setQuality(-1); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(!isEmbed); setStarted(true)
     emitProgress(true)
   }
 
   function move(nextIndex: number) {
     if (nextIndex < 0 || nextIndex >= count || nextIndex === chapter) return
-    setStarted(false); setError(''); setRetriedAsHls(false); setLoading(false); setLevels([]); setQuality(-1)
+    setStarted(false); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(false); setLevels([]); setQuality(-1)
     setChapter(nextIndex); setSourceId(''); setNotice('')
     emitProgress(true, nextIndex, stremio.episodes[nextIndex])
   }
@@ -727,20 +739,20 @@ function VideoPlayer({
           <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-xs font-bold text-ink"><Icon name="external" size={14} />Abrir directo</a>
         </div>}
       </div>}
-      <nav className="grid grid-cols-[auto_1fr_auto] items-center gap-2 border-t border-line p-3">
-        <button type="button" disabled={chapter === 0} onClick={() => move(chapter - 1)} className="flex min-h-11 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-sm font-bold disabled:text-muted"><Icon name="left" size={17} />Anterior</button>
-        <div className="text-center">
+      <nav className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-t border-line p-3">
+        <button type="button" disabled={chapter === 0} onClick={() => move(chapter - 1)} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-sm font-bold whitespace-nowrap disabled:text-muted"><Icon name="left" size={17} />Anterior</button>
+        <div className="min-w-0 text-center">
           <p className="truncate text-sm font-bold">{displayEpTitle}</p>
           <p className="text-xs text-muted">{episodeDisplayLabel(activeStremioEp!, chapter)} de {count}</p>
         </div>
-        <button type="button" disabled={chapter === count - 1} onClick={() => move(chapter + 1)} className="flex min-h-11 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-sm font-bold disabled:text-muted">Siguiente<Icon name="right" size={17} /></button>
+        <button type="button" disabled={chapter >= count - 1} onClick={() => move(chapter + 1)} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-sm font-bold whitespace-nowrap disabled:text-muted">Siguiente<Icon name="right" size={17} /></button>
       </nav>
     </div>
 
     <div className="min-w-0 self-start rounded-2xl border border-line bg-panel p-4">
       <h3 className="font-display text-2xl font-bold uppercase">Fuente y calidad</h3>
       <div className="mt-3 grid gap-3">
-        <select className={playerField} value={sourceId} disabled={!options.length} onChange={(e) => { if (started) preparePlayback(); setSourceId(e.target.value) }}>
+        <select className={playerField} value={sourceId} disabled={!options.length} onChange={(e) => { setSourceId(e.target.value); setRetriedAsHls(false); setRetriedDirect(false); if (started) preparePlayback() }}>
           {!options.length && <option value="">{streamsLoading ? 'Buscando…' : 'Sin fuentes'}</option>}
           {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
@@ -750,7 +762,7 @@ function VideoPlayer({
         </select>
         {stremio.proxy && !isEmbed && (
           <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs font-bold">
-            <input type="checkbox" checked={useProxyForVideo} onChange={(e) => { setUseProxyForVideo(e.target.checked); if (started) preparePlayback() }} className="accent-accent" />
+            <input type="checkbox" checked={useProxyForVideo} onChange={(e) => { setUseProxyForVideo(e.target.checked); setRetriedDirect(false); if (started) preparePlayback() }} className="accent-accent" />
             Usar proxy local para vídeo
           </label>
         )}
@@ -818,68 +830,68 @@ export default function App() {
 
   useEffect(() => {
     if (!activeStremioAddons.length) { setStremioCatalog([]); setCatalogLoading(false); return }
-    let cancelled = false
+    const controller = new AbortController()
     const tasks = activeStremioAddons.flatMap((addon) => getBrowseCatalogs(addon).map((cat) => ({ addon, cat })))
     if (!tasks.length) { setStremioCatalog([]); setCatalogLoading(false); return }
     setCatalogLoading(true)
     void Promise.allSettled(tasks.map(async ({ addon, cat }) => {
-      const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}.json`), proxy)
+      const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}.json`), proxy, 12000, controller.signal)
       return (Array.isArray(data.metas) ? data.metas : []).map((m) => normalizeMetaPreview(m, addon)).filter((m): m is StremioMetaPreview => Boolean(m))
     })).then((results) => {
-      if (cancelled) return
+      if (controller.signal.aborted) return
       const merged: StremioMetaPreview[] = []
       const seen = new Set<string>()
       results.forEach((r) => { if (r.status !== 'fulfilled') return; r.value.forEach((item) => { const k = stremioKey(item); if (!seen.has(k)) { seen.add(k); merged.push(item) } }) })
       setStremioCatalog(merged); setCatalogLoading(false)
     })
-    return () => { cancelled = true }
+    return () => controller.abort()
   }, [activeStremioAddons, proxy])
 
   useEffect(() => {
     const trimmed = query.trim()
     if (!trimmed || !activeStremioAddons.length) { setStremioSearchResults([]); return }
-    let cancelled = false
+    const controller = new AbortController()
     const timer = window.setTimeout(() => {
       const tasks = activeStremioAddons.flatMap((addon) => getSearchCatalogs(addon).map((cat) => ({ addon, cat })))
       void Promise.allSettled(tasks.map(async ({ addon, cat }) => {
-        const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(trimmed)}.json`), proxy)
+        const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(trimmed)}.json`), proxy, 12000, controller.signal)
         return (Array.isArray(data.metas) ? data.metas : []).map((m) => normalizeMetaPreview(m, addon)).filter((m): m is StremioMetaPreview => Boolean(m))
       })).then((results) => {
-        if (cancelled) return
+        if (controller.signal.aborted) return
         const merged: StremioMetaPreview[] = []
         const seen = new Set<string>()
         results.forEach((r) => { if (r.status !== 'fulfilled') return; r.value.forEach((item) => { const k = stremioKey(item); if (!seen.has(k)) { seen.add(k); merged.push(item) } }) })
         setStremioSearchResults(merged)
       })
     }, 350)
-    return () => { cancelled = true; window.clearTimeout(timer) }
+    return () => { controller.abort(); window.clearTimeout(timer) }
   }, [query, activeStremioAddons, proxy])
 
   useEffect(() => {
     if (!details) { setStremioMetaEpisodes([]); setStremioMetaDesc(''); setStremioMetaLoading(false); return }
     const target = details.item
-    let cancelled = false
+    const controller = new AbortController()
     const candidates = activeStremioAddons.filter((a) => supportsResource(a.manifest, 'meta', target.type, target.id))
     setStremioMetaDesc(target.description ?? '')
-    if (target.description) void translateToEs(target.description).then((t) => { if (!cancelled) setStremioMetaDesc(t) })
+    if (target.description) void translateToEs(target.description).then((t) => { if (!controller.signal.aborted) setStremioMetaDesc(t) })
     setStremioMetaEpisodes([])
     if (!candidates.length) { setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }]); return }
     setStremioMetaLoading(true)
     void (async () => {
       for (const candidate of candidates) {
         try {
-          const data = await fetchJson<{ meta?: { description?: string; videos?: StremioVideo[] } }>(stremioEndpoint(candidate.url, `meta/${encodeURIComponent(target.type)}/${encodeURIComponent(target.id)}.json`), proxy)
-          if (cancelled) return
-          if (data.meta?.description) { setStremioMetaDesc(data.meta.description); void translateToEs(data.meta.description).then((t) => { if (!cancelled) setStremioMetaDesc(t) }) }
+          const data = await fetchJson<{ meta?: { description?: string; videos?: StremioVideo[] } }>(stremioEndpoint(candidate.url, `meta/${encodeURIComponent(target.type)}/${encodeURIComponent(target.id)}.json`), proxy, 12000, controller.signal)
+          if (controller.signal.aborted) return
+          if (data.meta?.description) { setStremioMetaDesc(data.meta.description); void translateToEs(data.meta.description).then((t) => { if (!controller.signal.aborted) setStremioMetaDesc(t) }) }
           const videos = Array.isArray(data.meta?.videos) ? sortStremioVideos(data.meta.videos) : []
           setStremioMetaEpisodes(videos.length ? videos : [{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }])
           setStremioMetaLoading(false)
           return
         } catch { /* next */ }
       }
-      if (!cancelled) { setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }]); setStremioMetaLoading(false) }
+      if (!controller.signal.aborted) { setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }]); setStremioMetaLoading(false) }
     })()
-    return () => { cancelled = true }
+    return () => controller.abort()
   }, [details, activeStremioAddons, proxy])
 
   useEffect(() => {
@@ -937,11 +949,11 @@ export default function App() {
     setDetails({ kind: 'stremio', item, initialChapter: progressMap[k]?.episodeIndex ?? 0 })
     setHistory((prev) => [item, ...prev.filter((x) => stremioKey(x) !== k)].slice(0, 12))
   }
-  function handleProgress(item: StremioMetaPreview, progress: WatchProgress) {
+  const handleProgress = useCallback((item: StremioMetaPreview, progress: WatchProgress) => {
     const k = stremioKey(item)
     setProgressMap((prev) => ({ ...prev, [k]: progress }))
     setHistory((prev) => [item, ...prev.filter((x) => stremioKey(x) !== k)].slice(0, 12))
-  }
+  }, [])
   function clearRecent() { setHistory([]); setProgressMap({}) }
   const isStremioSaved = (item: StremioMetaPreview) => savedStremio.some((x) => stremioKey(x) === stremioKey(item))
 
