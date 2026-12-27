@@ -42,8 +42,19 @@ const STORAGE_KEYS = {
   saved: 'wazaanimes.saved.v1',
   savedStremio: 'wazaanimes.savedStremio.v1',
   history: 'wazaanimes.history.v1',
+  progress: 'wazaanimes.progress.v1',
   proxy: 'wazaanimes.proxy.v1',
   dismissedDefaults: 'wazaanimes.dismissedDefaults.v1',
+}
+
+type WatchProgress = {
+  episodeIndex: number
+  episodeId: string
+  episodeLabel: string
+  currentTime: number
+  duration: number
+  sourceId?: string
+  updatedAt: number
 }
 
 type PreloadedAddon = {
@@ -56,39 +67,13 @@ type PreloadedAddon = {
 }
 
 const PRELOADED_ADDONS: PreloadedAddon[] = [
-  {
-    id: 'anime-kitsu',
-    name: 'Anime Kitsu',
-    manifestUrl: 'https://anime-kitsu.strem.fun/manifest.json',
-    category: 'Catálogo',
-    note: 'Catálogo completo, buscador y episodios de anime (IDs kitsu).',
-  },
-  {
-    id: 'cinemeta',
-    name: 'Cinemeta (Series y Películas)',
-    manifestUrl: 'https://v3-cinemeta.strem.fun/manifest.json',
-    category: 'Catálogo',
-    note: 'Catálogo oficial de Stremio para series y películas (IDs IMDb tt...).',
-  },
-  {
-    id: 'anime-layom',
-    name: 'Anime Layom',
-    manifestUrl: 'https://www.anime-layom-test.tech/manifest.json',
-    category: 'Streams',
-    note: 'Manifiesto de streams de anime compatible con Stremio.',
-  },
-  {
-    id: 'animes-addon',
-    name: 'AnimES',
-    manifestUrl: 'https://animes-addon.vercel.app/manifest.json',
-    configureUrl: 'https://animes-addon.vercel.app/configure',
-    category: 'Streams',
-    note: 'Streams de anime en español. Si pide configuración previa, abrí /configure.',
-  },
+  { id: 'anime-kitsu', name: 'Anime Kitsu', manifestUrl: 'https://anime-kitsu.strem.fun/manifest.json', category: 'Catálogo', note: 'Catálogo completo, buscador y episodios de anime (IDs kitsu).' },
+  { id: 'cinemeta', name: 'Cinemeta (Series y Películas)', manifestUrl: 'https://v3-cinemeta.strem.fun/manifest.json', category: 'Catálogo', note: 'Catálogo oficial de Stremio para series y películas (IDs IMDb tt...).' },
+  { id: 'anime-layom', name: 'Anime Layom', manifestUrl: 'https://www.anime-layom-test.tech/manifest.json', category: 'Streams', note: 'Manifiesto de streams de anime compatible con Stremio.' },
+  { id: 'animes-addon', name: 'AnimES', manifestUrl: 'https://animes-addon.vercel.app/manifest.json', configureUrl: 'https://animes-addon.vercel.app/configure', category: 'Streams', note: 'Streams de anime en español. Si pide configuración previa, abrí /configure.' },
 ]
 
 const DEFAULT_LOCAL_PROXY = '/api/proxy?url='
-
 const translationCache = new Map<string, string>()
 
 async function translateToEs(text: string): Promise<string> {
@@ -123,8 +108,18 @@ function writeStorage(key: string, value: unknown) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value))
   } catch {
-    // Ignore storage quota or private-mode errors.
+    // Ignore storage quota errors.
   }
+}
+
+function formatTime(sec: number) {
+  if (!Number.isFinite(sec) || sec <= 0) return ''
+  const total = Math.floor(sec)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
@@ -164,17 +159,51 @@ function PosterCard({ index, open, saved }: { index: number; open: () => void; s
   </button>
 }
 
-function StremioPosterCard({ item, open, saved }: { item: StremioMetaPreview; open: () => void; saved: boolean }) {
+function StremioPosterCard({
+  item,
+  open,
+  saved,
+  progress,
+  showEpisodeBadge = false,
+}: {
+  item: StremioMetaPreview
+  open: () => void
+  saved: boolean
+  progress?: WatchProgress
+  showEpisodeBadge?: boolean
+}) {
+  const pct = progress && progress.duration > 0
+    ? Math.min(100, Math.max(0, Math.round((progress.currentTime / progress.duration) * 100)))
+    : 0
+  const timeText = progress ? formatTime(progress.currentTime) : ''
+  const epLabel = progress?.episodeLabel || (showEpisodeBadge ? 'Ep. 1' : '')
+
   return <button type="button" onClick={open} className="group min-w-0 rounded-xl text-left">
     <div className="relative isolate aspect-[.736] overflow-hidden rounded-xl border border-line bg-panel transition group-hover:border-accent/70">
       <Art src={item.poster ?? ''} color="#262936" className="size-full object-cover transition duration-300 group-hover:scale-105" />
-      <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/65 via-transparent to-black/20" />
+      <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/75 via-transparent to-black/20" />
       <span className="absolute top-2.5 left-2.5 max-w-[82%] truncate rounded bg-[#0b0c10]/90 px-2 py-1 text-[11px] font-bold tracking-wide text-accent">{item.addonName}</span>
       {item.imdbRating && <span className="absolute top-2.5 right-2.5 flex items-center gap-1 rounded bg-[#0b0c10]/90 px-2 py-1 text-xs font-bold"><span className="text-[#ffc16a]"><Icon name="star" size={13} /></span>{item.imdbRating}</span>}
-      {saved && <span aria-label="Guardado" className="absolute bottom-2.5 left-2.5 rounded bg-accent p-1.5 text-[#160a05]"><Icon name="bookmark" size={15} /></span>}
+      {saved && <span aria-label="Guardado" className="absolute bottom-3 left-2.5 rounded bg-accent p-1.5 text-[#160a05]"><Icon name="bookmark" size={15} /></span>}
+      {epLabel && (
+        <span className="absolute right-2.5 bottom-3 rounded bg-[#0b0c10]/95 px-2 py-0.5 text-[11px] font-bold text-accent">
+          {epLabel}{timeText ? ` · ${timeText}` : ''}
+        </span>
+      )}
+      {pct > 0 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/15">
+          <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+        </div>
+      )}
     </div>
     <h3 className="mt-2.5 line-clamp-2 text-base leading-snug font-bold">{item.name}</h3>
-    <p className="mt-1 truncate text-sm text-muted">{item.genres?.length ? item.genres.slice(0, 2).join(' · ') : item.releaseInfo || item.type}</p>
+    <p className="mt-1 truncate text-sm text-muted">
+      {epLabel
+        ? `${epLabel}${timeText ? ` · ${timeText}` : ''}`
+        : item.genres?.length
+          ? item.genres.slice(0, 2).join(' · ')
+          : item.releaseInfo || item.type}
+    </p>
   </button>
 }
 
@@ -251,7 +280,7 @@ type Addon = LocalAddon | StremioAddon
 
 type Details =
   | { kind: 'demo'; index: number; showEpisode: boolean }
-  | { kind: 'stremio'; item: StremioMetaPreview }
+  | { kind: 'stremio'; item: StremioMetaPreview; initialChapter?: number }
 
 type PlayableStreamOption = {
   id: string
@@ -446,55 +475,30 @@ function formatStremioStreamLabel(stream: StremioStream, addonName: string) {
 
 function pickWazaMp4Streams(items: PlayableStreamOption[]): PlayableStreamOption[] {
   const isBlocked = (text: string) =>
-    text.includes('yourupload') ||
-    text.includes('your upload') ||
-    text.includes('uqload')
-
+    text.includes('yourupload') || text.includes('your upload') || text.includes('uqload')
   const isMp4 = (text: string) =>
-    text.includes('mp4upload') ||
-    text.includes('mp4 upload') ||
-    text.includes('.mp4') ||
-    /\bmp4\b/.test(text)
-
+    text.includes('mp4upload') || text.includes('mp4 upload') || text.includes('.mp4') || /\bmp4\b/.test(text)
   const isLatino = (text: string) =>
-    text.includes('latino') ||
-    text.includes('mx dub') ||
-    text.includes('mx latino') ||
-    /\bdub\b/.test(text)
-
+    text.includes('latino') || text.includes('mx dub') || text.includes('mx latino') || /\bdub\b/.test(text)
   const scoreSource = (text: string) => {
     let score = 0
     if (text.includes('animes ·')) score += 0
     else if (text.includes('animes')) score += 10
     else score += 20
-
     if (text.includes('animeav1')) score += 0
     else if (text.includes('henaojara')) score += 3
     else score += 6
-
     return score
   }
-
   const mp4Candidates = items.filter((item) => {
     const text = normalize(item.rawLabel)
     return !isBlocked(text) && isMp4(text)
   })
-
-  const latino = mp4Candidates
-    .filter((item) => isLatino(normalize(item.rawLabel)))
-    .sort((a, b) => scoreSource(normalize(a.rawLabel)) - scoreSource(normalize(b.rawLabel)))
-
-  const japonesSubLatino = mp4Candidates
-    .filter((item) => !isLatino(normalize(item.rawLabel)))
-    .sort((a, b) => scoreSource(normalize(a.rawLabel)) - scoreSource(normalize(b.rawLabel)))
-
+  const latino = mp4Candidates.filter((item) => isLatino(normalize(item.rawLabel))).sort((a, b) => scoreSource(normalize(a.rawLabel)) - scoreSource(normalize(b.rawLabel)))
+  const japonesSubLatino = mp4Candidates.filter((item) => !isLatino(normalize(item.rawLabel))).sort((a, b) => scoreSource(normalize(a.rawLabel)) - scoreSource(normalize(b.rawLabel)))
   const picked: PlayableStreamOption[] = []
-  if (japonesSubLatino[0]) {
-    picked.push({ ...japonesSubLatino[0], label: 'MP4 Japonés (Sub Latino)' })
-  }
-  if (latino[0]) {
-    picked.push({ ...latino[0], label: 'MP4 Español Latino' })
-  }
+  if (japonesSubLatino[0]) picked.push({ ...japonesSubLatino[0], label: 'MP4 Japonés (Sub Latino)' })
+  if (latino[0]) picked.push({ ...latino[0], label: 'MP4 Español Latino' })
   return picked
 }
 
@@ -525,7 +529,7 @@ function sortStremioVideos(videos: StremioVideo[]): StremioVideo[] {
 function episodeDisplayLabel(video: StremioVideo, index: number) {
   const num = video.episode ?? video.number ?? index + 1
   const seasonPrefix = video.season && video.season > 1 ? `T${video.season} · ` : video.season === 0 ? 'ESP · ' : ''
-  return `${seasonPrefix}Episodio ${num}`
+  return `${seasonPrefix}Ep. ${num}`
 }
 
 function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, installByUrl, dialog }: {
@@ -556,7 +560,7 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
       if (mode === 'url') {
         const addon = await installByUrl(url)
         setUrl('')
-        setFeedback(`${addon.name} (${addon.format === 'stremio' ? 'Stremio' : 'Local'}) se instaló y quedó guardado.`)
+        setFeedback(`${addon.name} se instaló y quedó guardado.`)
       } else {
         let data: unknown
         try { data = JSON.parse(jsonText) } catch { throw new Error('El texto pegado no es un JSON válido.') }
@@ -568,9 +572,6 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
           configureUrl = normalized.configureUrl
         }
         const addon = parseAddon(data, targetUrl, configureUrl)
-        if (addon.format === 'stremio' && targetUrl.startsWith('local://')) {
-          throw new Error('Para un manifiesto Stremio pegado a mano, indicá también su URL base (ej. https://servidor.com/manifest.json).')
-        }
         onChange((previous) => [...previous.filter((item) => item.url !== addon.url), addon])
         setJsonText('')
         setJsonBaseUrl('')
@@ -583,30 +584,12 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
     }
   }
 
-  async function refreshAddon(addon: Addon) {
-    if (addon.url.startsWith('local://') || busyUrl) return
-    setBusyUrl(addon.url)
-    setFeedback('')
-    try {
-      const data = await fetchJson<unknown>(addon.url, proxy)
-      const refreshed = parseAddon(data, addon.url, addon.format === 'stremio' ? addon.configureUrl : undefined)
-      onChange((previous) => previous.map((item) => item.url === addon.url ? { ...refreshed, enabled: item.enabled } : item))
-      setFeedback(`${refreshed.name} se actualizó correctamente.`)
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Error al actualizar el manifiesto.'
-      onChange((previous) => previous.map((item) => item.url === addon.url && item.format === 'stremio' ? { ...item, lastError: msg } : item))
-      setFeedback(`No se pudo actualizar ${addon.name}: ${msg}`)
-    } finally {
-      setBusyUrl('')
-    }
-  }
-
   return <dialog ref={dialog} id="addon-panel" aria-labelledby="addons-title" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }} className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[580px] overflow-y-auto border-l border-line bg-canvas p-0 text-ink backdrop:bg-black/75 backdrop:backdrop-blur-sm motion-safe:open:animate-drawer-in">
     <div className="min-h-full">
       <div className="flex items-start justify-between gap-3 border-b border-line bg-panel px-5 py-5 sm:px-7">
         <div className="flex items-start gap-3">
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent"><Icon name="addon" size={22} /></span>
-          <div><h2 id="addons-title" className="font-display text-4xl leading-none font-bold uppercase">Extensiones</h2><p className="mt-2 text-sm text-muted">Con proxy local de Vite activado para saltar bloqueos CORS en catálogo, meta y streams.</p></div>
+          <div><h2 id="addons-title" className="font-display text-4xl leading-none font-bold uppercase">Extensiones</h2><p className="mt-2 text-sm text-muted">Con proxy local de Vite activado para saltar bloqueos CORS.</p></div>
         </div>
         <button type="button" onClick={() => dialog.current?.close()} aria-label="Cerrar extensiones" className="grid size-11 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-accent"><Icon name="close" /></button>
       </div>
@@ -615,33 +598,26 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
           <h3 className="font-display text-2xl font-bold tracking-wide uppercase">Precargados</h3>
           <div className="mt-3 grid gap-2.5">
             {PRELOADED_ADDONS.map((preset) => {
-              const installed = addons.some((a) => a.url === preset.manifestUrl || (preset.configureUrl && a.configureUrl === preset.configureUrl))
+              const installed = addons.some((a) => a.url === preset.manifestUrl)
               return <div key={preset.id} className="rounded-xl border border-line bg-canvas p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="font-bold">{preset.name}</p>
-                      <span className="rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] font-bold uppercase text-accent">{preset.category}</span>
-                    </div>
+                    <p className="font-bold">{preset.name}</p>
                     <p className="wrap-anywhere text-xs text-muted">{preset.manifestUrl}</p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {preset.configureUrl && <a href={preset.configureUrl} target="_blank" rel="noopener noreferrer" className={`${action} flex items-center gap-1.5`}><Icon name="external" size={14} />Configurar</a>}
-                    <button type="button" disabled={Boolean(busyUrl)} className={action} onClick={async () => {
-                      setBusyUrl(preset.manifestUrl)
-                      setFeedback('')
-                      try {
-                        const addon = await installByUrl(preset.manifestUrl, preset.configureUrl)
-                        setFeedback(`${addon.name} se conectó correctamente.`)
-                      } catch (error) {
-                        setFeedback(`${preset.name}: ${error instanceof Error ? error.message : 'No se pudo conectar.'}`)
-                      } finally {
-                        setBusyUrl('')
-                      }
-                    }}>{busyUrl === preset.manifestUrl ? 'Conectando…' : installed ? 'Reconectar' : 'Instalar'}</button>
-                  </div>
+                  <button type="button" disabled={Boolean(busyUrl)} className={action} onClick={async () => {
+                    setBusyUrl(preset.manifestUrl)
+                    setFeedback('')
+                    try {
+                      const addon = await installByUrl(preset.manifestUrl, preset.configureUrl)
+                      setFeedback(`${addon.name} se conectó correctamente.`)
+                    } catch (error) {
+                      setFeedback(`${preset.name}: ${error instanceof Error ? error.message : 'No se pudo conectar.'}`)
+                    } finally {
+                      setBusyUrl('')
+                    }
+                  }}>{busyUrl === preset.manifestUrl ? 'Conectando…' : installed ? 'Reconectar' : 'Instalar'}</button>
                 </div>
-                <p className="mt-1.5 text-xs text-muted">{preset.note}</p>
               </div>
             })}
           </div>
@@ -651,75 +627,46 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display text-2xl font-bold tracking-wide uppercase">Instalar manifiesto</h3>
             <div className="flex rounded-lg border border-line bg-canvas p-0.5 text-xs font-bold">
-              <button type="button" onClick={() => { setMode('url'); setFeedback('') }} className={`rounded-md px-3 py-1.5 ${mode === 'url' ? 'bg-accent text-[#190b04]' : 'text-muted hover:text-ink'}`}>URL</button>
-              <button type="button" onClick={() => { setMode('json'); setFeedback('') }} className={`rounded-md px-3 py-1.5 ${mode === 'json' ? 'bg-accent text-[#190b04]' : 'text-muted hover:text-ink'}`}>Pegar JSON</button>
+              <button type="button" onClick={() => setMode('url')} className={`rounded-md px-3 py-1.5 ${mode === 'url' ? 'bg-accent text-[#190b04]' : 'text-muted hover:text-ink'}`}>URL</button>
+              <button type="button" onClick={() => setMode('json')} className={`rounded-md px-3 py-1.5 ${mode === 'json' ? 'bg-accent text-[#190b04]' : 'text-muted hover:text-ink'}`}>Pegar JSON</button>
             </div>
           </div>
-
-          {mode === 'url' ? <>
-            <label className="mt-3 grid gap-1.5 text-sm font-bold">URL del manifiesto o /configure
-              <input type="url" autoFocus required value={url} onChange={(event) => setUrl(event.target.value)} className={playerField} placeholder="https://servidor.com/manifest.json o stremio://..." />
+          {mode === 'url' ? (
+            <label className="mt-3 grid gap-1.5 text-sm font-bold">URL del manifiesto
+              <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} className={playerField} placeholder="https://servidor.com/manifest.json" />
             </label>
-          </> : <div className="mt-3 grid gap-3">
-            <label className="grid gap-1.5 text-sm font-bold">URL base (obligatoria para Stremio)
-              <input type="url" value={jsonBaseUrl} onChange={(event) => setJsonBaseUrl(event.target.value)} className={playerField} placeholder="https://anime-kitsu.strem.fun/manifest.json" />
-            </label>
-            <label className="grid gap-1.5 text-sm font-bold">Contenido JSON del manifiesto
-              <textarea rows={5} value={jsonText} onChange={(event) => setJsonText(event.target.value)} className="w-full rounded-lg border border-line bg-canvas p-3 font-mono text-xs text-ink" placeholder='{"id":"...","name":"...","resources":["catalog","meta","stream"],"catalogs":[...]}' required />
-            </label>
-          </div>}
-
-          <button disabled={loading} type="submit" className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f] disabled:cursor-wait"><Icon name="plus" size={18} />{loading ? 'Instalando…' : mode === 'url' ? 'Instalar manifiesto' : 'Importar JSON'}</button>
-          {feedback && <p role="status" className="mt-3 wrap-anywhere text-sm text-ink">{feedback}</p>}
-
+          ) : (
+            <div className="mt-3 grid gap-3">
+              <input type="url" value={jsonBaseUrl} onChange={(e) => setJsonBaseUrl(e.target.value)} className={playerField} placeholder="URL base" />
+              <textarea rows={4} value={jsonText} onChange={(e) => setJsonText(e.target.value)} className="w-full rounded-lg border border-line bg-canvas p-3 font-mono text-xs text-ink" required />
+            </div>
+          )}
+          <button disabled={loading} type="submit" className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]">{loading ? 'Instalando…' : 'Instalar'}</button>
+          {feedback && <p role="status" className="mt-3 text-sm text-ink">{feedback}</p>}
           <div className="mt-4 border-t border-line pt-4">
-            <label className="grid gap-1.5 text-sm font-bold">Proxy CORS (Node/Vite)
-              <input type="text" value={proxy} onChange={(event) => onProxyChange(event.target.value)} className={playerField} placeholder="/api/proxy?url=" />
-            </label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => onProxyChange(DEFAULT_LOCAL_PROXY)} className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs font-bold text-accent hover:border-accent">Usar proxy local (/api/proxy?url=)</button>
-              <button type="button" onClick={() => onProxyChange('')} className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs font-bold text-muted hover:text-ink">Desactivar proxy</button>
+            <input type="text" value={proxy} onChange={(e) => onProxyChange(e.target.value)} className={playerField} placeholder="/api/proxy?url=" />
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => onProxyChange(DEFAULT_LOCAL_PROXY)} className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs font-bold text-accent">Proxy local</button>
+              <button type="button" onClick={() => onProxyChange('')} className="rounded-md border border-line bg-canvas px-2.5 py-1 text-xs font-bold text-muted">Sin proxy</button>
             </div>
           </div>
         </form>
 
-        <section aria-labelledby="installed-title">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 id="installed-title" className="font-display text-2xl font-bold tracking-wide uppercase">Instalados ({addons.length})</h3>
-            <span className="rounded-md border border-line px-2.5 py-1 text-xs font-bold text-muted">{activeCount} {activeCount === 1 ? 'activo' : 'activos'}</span>
+        <section>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-display text-2xl font-bold uppercase">Instalados ({addons.length})</h3>
+            <span className="rounded-md border border-line px-2.5 py-1 text-xs font-bold text-muted">{activeCount} activos</span>
           </div>
-          {addons.length === 0 ? <div className="rounded-2xl border border-dashed border-line p-5 text-sm text-muted">Todavía no hay manifiestos instalados. Usá los accesos precargados o pegá una URL arriba.</div> :
-            <ul className="grid gap-2">{addons.map((addon) => <li key={addon.url} className="rounded-xl border border-line bg-panel p-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <p className="min-w-0 wrap-anywhere font-bold">{addon.name}</p>
-                  <span className="rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-bold uppercase text-muted">{addon.format === 'stremio' ? `Stremio${addon.manifest.version ? ` v${addon.manifest.version}` : ''}` : 'Local'}</span>
-                </div>
-                <span className={`rounded px-2 py-1 text-xs font-bold ${addon.enabled ? 'bg-accent/15 text-accent' : 'bg-canvas text-muted'}`}>{addon.enabled ? 'Activo' : 'Inactivo'}</span>
+          <ul className="grid gap-2">
+            {addons.map((addon) => <li key={addon.url} className="rounded-xl border border-line bg-panel p-3.5">
+              <p className="font-bold">{addon.name}</p>
+              <p className="text-xs text-muted">{addon.url}</p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" className={action} onClick={() => onChange((prev) => prev.map((item) => item.url === addon.url ? { ...item, enabled: !item.enabled } : item))}>{addon.enabled ? 'Desactivar' : 'Activar'}</button>
+                <button type="button" className={action} onClick={() => { onDismissDefault(addon.url); onChange((prev) => prev.filter((item) => item.url !== addon.url)) }}>Eliminar</button>
               </div>
-              <p className="mt-1 wrap-anywhere text-xs text-muted">{addon.url}</p>
-              {addon.format === 'stremio' ? (
-                <p className="mt-1 text-xs text-muted">
-                  Catálogos: {addon.manifest.catalogs?.length ?? 0} · Recursos: {(addon.manifest.resources ?? []).map((r) => (typeof r === 'string' ? r : r.name)).join(', ') || 'ninguno'}
-                </p>
-              ) : (
-                <p className="mt-1 text-xs text-muted">{addon.sources.length} {addon.sources.length === 1 ? 'fuente' : 'fuentes'} locales</p>
-              )}
-              {addon.format === 'stremio' && addon.lastError && <p className="mt-2 rounded-lg bg-canvas px-2.5 py-1.5 text-xs text-[#ff966f]">{addon.lastError}</p>}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className={action} onClick={() => {
-                  onChange((previous) => previous.map((item) => item.url === addon.url ? { ...item, enabled: !item.enabled } : item))
-                  setFeedback('')
-                }}>{addon.enabled ? 'Desactivar' : 'Activar'}</button>
-                {!addon.url.startsWith('local://') && <button type="button" disabled={busyUrl === addon.url} className={`${action} flex items-center gap-1.5`} onClick={() => void refreshAddon(addon)}><Icon name="refresh" size={14} />{busyUrl === addon.url ? 'Actualizando…' : 'Actualizar'}</button>}
-                {addon.format === 'stremio' && addon.configureUrl && <a href={addon.configureUrl} target="_blank" rel="noopener noreferrer" className={`${action} flex items-center gap-1.5`}><Icon name="external" size={14} />Configurar</a>}
-                <button type="button" className={action} onClick={() => {
-                  onDismissDefault(addon.url)
-                  onChange((previous) => previous.filter((item) => item.url !== addon.url))
-                  setFeedback('')
-                }}>Eliminar</button>
-              </div>
-            </li>)}</ul>}
+            </li>)}
+          </ul>
         </section>
       </div>
     </div>
@@ -727,20 +674,21 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
 }
 
 type CatalogPlayback = { index: number; episodes: number[]; initial: number; sources: (CatalogSource & { provider: string })[] }
-type StremioPlayback = {
-  title: string
-  image: string
-  type: string
-  itemId: string
-  episodes: StremioVideo[]
-  initial: number
-  addons: StremioAddon[]
-  proxy: string
-}
+type StremioPlayback = { title: string; image: string; type: string; itemId: string; episodes: StremioVideo[]; initial: number; addons: StremioAddon[]; proxy: string }
 
-function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?: StremioPlayback }) {
-  const [chapter, setChapter] = useState(stremio?.initial ?? catalog?.initial ?? 0)
-  const [choice, setSourceId] = useState('')
+function VideoPlayer({
+  catalog,
+  stremio,
+  initialProgress,
+  onProgress,
+}: {
+  catalog?: CatalogPlayback
+  stremio?: StremioPlayback
+  initialProgress?: WatchProgress
+  onProgress?: (progress: WatchProgress) => void
+}) {
+  const [chapter, setChapter] = useState(initialProgress?.episodeIndex ?? stremio?.initial ?? catalog?.initial ?? 0)
+  const [choice, setSourceId] = useState(initialProgress?.sourceId ?? '')
   const [custom, setCustom] = useState<Partial<Record<number, MediaSource>>>({})
   const [track, setTrack] = useState<Partial<Record<number, string>>>({})
   const [kind, setKind] = useState<ExternalKind>('hls')
@@ -764,6 +712,8 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
 
   const video = useRef<HTMLVideoElement>(null)
   const engine = useRef<import('hls.js').default | null>(null)
+  const lastSavedAtRef = useRef(0)
+  const resumeAppliedRef = useRef(false)
 
   const activeStremioEp = stremio?.episodes[chapter]
   const rawEpTitle = activeStremioEp?.title || activeStremioEp?.name || ''
@@ -771,16 +721,12 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
     let cancelled = false
     setTranslatedEpTitle(rawEpTitle)
     if (rawEpTitle && stremio) {
-      void translateToEs(rawEpTitle).then((esText) => {
-        if (!cancelled) setTranslatedEpTitle(esText)
-      })
+      void translateToEs(rawEpTitle).then((esText) => { if (!cancelled) setTranslatedEpTitle(esText) })
     }
     return () => { cancelled = true }
   }, [rawEpTitle, stremio])
 
-  const episodeNumber = stremio
-    ? activeStremioEp?.episode ?? activeStremioEp?.number ?? chapter + 1
-    : catalog?.episodes[chapter] ?? chapter + 1
+  const episodeNumber = stremio ? activeStremioEp?.episode ?? activeStremioEp?.number ?? chapter + 1 : catalog?.episodes[chapter] ?? chapter + 1
   const current = stremio
     ? { title: stremio.title, image: activeStremioEp?.thumbnail || stremio.image }
     : catalog
@@ -797,7 +743,6 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
     setExternalStreams([])
     setTorrentCount(0)
     setStreamsError('')
-    setSourceId('')
     if (!compatible.length) {
       setStreamsLoading(false)
       setStreamsError('Ninguna extensión activa ofrece streams compatibles con este ID/tipo.')
@@ -817,28 +762,16 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
       let torrents = 0
       let failedCalls = 0
       results.forEach((res, addonIdx) => {
-        if (res.status === 'rejected') {
-          failedCalls += 1
-          return
-        }
+        if (res.status === 'rejected') { failedCalls += 1; return }
         const { addon, streams } = res.value
         streams.forEach((stream, idx) => {
           const label = formatStremioStreamLabel(stream, addon.name)
           if (typeof stream.url === 'string' && /^https?:\/\//i.test(stream.url.trim())) {
             const cleanUrl = stream.url.trim()
-            rawPlayable.push({
-              id: `stremio-${addonIdx}-${idx}`,
-              label,
-              rawLabel: `${label} ${cleanUrl}`,
-              source: { kind: inferStreamKind(cleanUrl), url: cleanUrl },
-              subtitle: pickBestVtt(stream.subtitles),
-              hasProxyHeaders: Boolean(stream.behaviorHints?.proxyHeaders),
-            })
+            rawPlayable.push({ id: `stremio-${addonIdx}-${idx}`, label, rawLabel: `${label} ${cleanUrl}`, source: { kind: inferStreamKind(cleanUrl), url: cleanUrl }, subtitle: pickBestVtt(stream.subtitles), hasProxyHeaders: Boolean(stream.behaviorHints?.proxyHeaders) })
           } else if (typeof stream.externalUrl === 'string' && /^https?:\/\//i.test(stream.externalUrl.trim())) {
             externals.push({ id: `ext-${addonIdx}-${idx}`, label, url: stream.externalUrl.trim() })
-          } else if (stream.infoHash) {
-            torrents += 1
-          }
+          } else if (stream.infoHash) torrents += 1
         })
       })
       const filteredMp4 = pickWazaMp4Streams(rawPlayable)
@@ -846,9 +779,7 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
       setExternalStreams(externals)
       setTorrentCount(torrents)
       setStreamsLoading(false)
-      if (!rawPlayable.length && !externals.length && !torrents && failedCalls === compatible.length) {
-        setStreamsError('No se pudo conectar con las extensiones para obtener streams.')
-      }
+      if (!rawPlayable.length && !externals.length && !torrents && failedCalls === compatible.length) setStreamsError('No se pudo conectar con las extensiones para obtener streams.')
     })
     return () => { cancelled = true }
   }, [stremio, activeStremioEp])
@@ -857,13 +788,7 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
     .sort((a, b) => Number(b.episode !== undefined) - Number(a.episode !== undefined))
 
   const options = stremio
-    ? stremioStreams.map((s) => ({
-        id: s.id,
-        label: s.label,
-        source: s.source,
-        subtitle: s.subtitle,
-        hasProxyHeaders: s.hasProxyHeaders,
-      }))
+    ? stremioStreams.map((s) => ({ id: s.id, label: s.label, source: s.source, subtitle: s.subtitle, hasProxyHeaders: s.hasProxyHeaders }))
     : [
         ...matched.map((source, index) => ({ id: `addon-${index}`, label: `${source.provider} · ${source.label}`, source, subtitle: undefined, hasProxyHeaders: false })),
         ...(!catalog && chapter === 0 ? [{ id: 'hls', label: 'Servidor HLS', source: hlsDemo, subtitle: undefined, hasProxyHeaders: false }] : []),
@@ -886,49 +811,78 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
   const allowHlsFallback = Boolean(selected && selected.kind === 'video' && !retriedAsHls && !/\.(mp4|webm|ogg|mov)(?:$|\?|#)/i.test(rawUrl))
   const subtitles = track[chapter] ?? activeOption?.subtitle
 
+  function emitProgress(force = false, overrideIndex?: number, overrideEp?: StremioVideo) {
+    if (!stremio || !onProgress) return
+    const idx = overrideIndex ?? chapter
+    const ep = overrideEp ?? stremio.episodes[idx]
+    if (!ep) return
+    const el = video.current
+    const currentTime = el ? el.currentTime : (overrideIndex !== undefined ? 0 : initialProgress?.episodeIndex === idx ? initialProgress.currentTime : 0)
+    const duration = el && Number.isFinite(el.duration) ? el.duration : (overrideIndex !== undefined ? 0 : initialProgress?.episodeIndex === idx ? initialProgress.duration : 0)
+    const now = Date.now()
+    if (!force && now - lastSavedAtRef.current < 2500) return
+    lastSavedAtRef.current = now
+    onProgress({
+      episodeIndex: idx,
+      episodeId: ep.id,
+      episodeLabel: episodeDisplayLabel(ep, idx),
+      currentTime,
+      duration,
+      sourceId: sourceId || undefined,
+      updatedAt: now,
+    })
+  }
+
+  useEffect(() => {
+    if (stremio && activeStremioEp && onProgress) {
+      emitProgress(true, chapter, activeStremioEp)
+    }
+  }, [stremio, activeStremioEp?.id, chapter])
+
   useEffect(() => {
     const element = video.current
     if (!element || !started || !effectiveUrl || isEmbed) return
     let disposed = false
     let hls: import('hls.js').default | null = null
+    resumeAppliedRef.current = false
+
     const failed = () => {
       if (disposed) return
-      if (allowHlsFallback) {
-        setRetriedAsHls(true)
-        return
-      }
+      if (allowHlsFallback) { setRetriedAsHls(true); return }
       setLoading(false)
-      setError('No se pudo cargar el vídeo. Probá activando/desactivando "Proxy de vídeo", cambiando de Fuente o usando "Abrir directo" / VLC.')
+      setError('No se pudo cargar el vídeo. Probá cambiando de Fuente o usando "Abrir directo" / VLC.')
     }
     const ready = () => {
       if (disposed) return
       setLoading(false)
-      void element.play().catch(() => { /* Native controls remain available. */ })
+      if (!resumeAppliedRef.current && initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && (!Number.isFinite(element.duration) || initialProgress.currentTime < element.duration - 5)) {
+        resumeAppliedRef.current = true
+        try { element.currentTime = initialProgress.currentTime } catch { /* ignore */ }
+      }
+      emitProgress(true)
+      void element.play().catch(() => { /* ignore */ })
     }
+    const onTimeUpdate = () => emitProgress(false)
+    const onPause = () => emitProgress(true)
+
     element.addEventListener('error', failed)
     element.addEventListener('loadedmetadata', ready, { once: true })
-    function loadDirect() {
-      element!.src = effectiveUrl
-      element!.load()
-    }
-    if (!effectiveIsHls) {
-      loadDirect()
-    } else {
+    element.addEventListener('timeupdate', onTimeUpdate)
+    element.addEventListener('pause', onPause)
+
+    function loadDirect() { element!.src = effectiveUrl; element!.load() }
+    if (!effectiveIsHls) loadDirect()
+    else {
       void import('hls.js').then(({ default: Hls }) => {
         if (disposed) return
         if (!Hls.isSupported()) {
           if (element.canPlayType('application/vnd.apple.mpegurl')) loadDirect()
-          else {
-            setLoading(false)
-            setError('Este navegador no admite HLS. Probá con un enlace de vídeo directo.')
-          }
+          else { setLoading(false); setError('Este navegador no admite HLS.') }
           return
         }
         hls = new Hls()
         engine.current = hls
-        hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => setLevels(data.levels.map((level, index) => ({
-          index, label: `${level.height ? `${level.height}p · ` : ''}${(level.bitrate / 1_000_000).toLocaleString('es', { maximumFractionDigits: 2 })} Mbps`,
-        }))))
+        hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => setLevels(data.levels.map((level, index) => ({ index, label: `${level.height ? `${level.height}p · ` : ''}${(level.bitrate / 1_000_000).toLocaleString('es', { maximumFractionDigits: 2 })} Mbps` }))))
         hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) failed() })
         hls.loadSource(effectiveUrl)
         hls.attachMedia(element)
@@ -938,6 +892,8 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
       disposed = true
       element.removeEventListener('error', failed)
       element.removeEventListener('loadedmetadata', ready)
+      element.removeEventListener('timeupdate', onTimeUpdate)
+      element.removeEventListener('pause', onPause)
       hls?.destroy()
       engine.current = null
       element.removeAttribute('src')
@@ -946,43 +902,28 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
   }, [effectiveUrl, effectiveIsHls, sourceId, started, subtitles, allowHlsFallback, isEmbed])
 
   function preparePlayback() {
-    setLevels([])
-    setQuality(-1)
-    setError('')
-    setRetriedAsHls(false)
-    setLoading(!isEmbed)
-    setStarted(true)
+    setLevels([]); setQuality(-1); setError(''); setRetriedAsHls(false); setLoading(!isEmbed); setStarted(true)
+    emitProgress(true)
   }
 
   function move(nextIndex: number) {
     if (nextIndex < 0 || nextIndex >= count || nextIndex === chapter) return
-    setStarted(false)
-    setError('')
-    setRetriedAsHls(false)
-    setLoading(false)
-    setLevels([])
-    setQuality(-1)
-    setChapter(nextIndex)
-    setSourceId('')
-    setNotice('')
+    setStarted(false); setError(''); setRetriedAsHls(false); setLoading(false); setLevels([]); setQuality(-1)
+    setChapter(nextIndex); setSourceId(''); setNotice('')
+    if (stremio) emitProgress(true, nextIndex, stremio.episodes[nextIndex])
   }
 
   function addExternal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     let address: URL
-    try {
-      address = httpOrHttpsUrl(url, undefined, true)
-    } catch {
-      setNotice('Ingresá una URL HTTP/HTTPS válida, sin usuario ni contraseña.')
-      return
-    }
+    try { address = httpOrHttpsUrl(url, undefined, true) } catch { setNotice('Ingresá una URL HTTP/HTTPS válida.'); return }
     if (kind === 'vtt') {
       if (started && subtitles !== address.href) preparePlayback()
-      setTrack((previous) => ({ ...previous, [chapter]: address.href }))
+      setTrack((prev) => ({ ...prev, [chapter]: address.href }))
       setNotice('Pista de subtítulos añadida.')
     } else {
       if (!started || sourceId !== 'custom' || rawUrl !== address.href || effectiveIsHls !== (kind === 'hls')) preparePlayback()
-      setCustom((previous) => ({ ...previous, [chapter]: { kind, url: address.href } }))
+      setCustom((prev) => ({ ...prev, [chapter]: { kind, url: address.href } }))
       setSourceId('custom')
       setNotice('Fuente externa seleccionada.')
     }
@@ -991,17 +932,13 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
 
   async function copyStreamUrl() {
     if (!rawUrl) return
-    try {
-      await navigator.clipboard.writeText(rawUrl)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
-    } catch {
-      setNotice('No se pudo copiar automáticamente al portapapeles.')
-    }
+    try { await navigator.clipboard.writeText(rawUrl); setCopied(true); window.setTimeout(() => setCopied(false), 2000) } catch { setNotice('No se pudo copiar.') }
   }
 
   const navButton = 'flex min-h-11 items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-sm font-bold hover:border-accent enabled:hover:text-accent disabled:cursor-not-allowed disabled:text-muted disabled:hover:border-line'
   const isModal = Boolean(catalog || stremio)
+  const canResume = Boolean(initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && selected && !isEmbed)
+
   return <section aria-label={isModal ? `Reproductor de ${current.title}` : 'Reproductor principal'} className={isModal ? 'mt-5' : 'mt-10 border-t border-line pt-6'}>
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
       <SectionTitle icon="play">Reproductor principal</SectionTitle>
@@ -1011,29 +948,23 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
       <div className="min-w-0 overflow-hidden rounded-2xl border border-line bg-panel">
         <div className="relative isolate aspect-video overflow-hidden bg-[#08090b]">
           {started && isEmbed ? (
-            <iframe
-              src={rawUrl}
-              title={`Reproductor embed: ${current.title}`}
-              className="absolute inset-0 size-full border-0"
-              allow="autoplay; fullscreen; picture-in-picture"
-              allowFullScreen
-            />
+            <iframe src={rawUrl} title={`Reproductor embed: ${current.title}`} className="absolute inset-0 size-full border-0" allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
           ) : (
             <video ref={video} key={subtitles} controls={started} playsInline preload="metadata" crossOrigin={subtitles ? 'anonymous' : undefined} aria-label={`Vídeo: ${current.title}`} className={`absolute inset-0 size-full ${started ? '' : 'invisible'}`}>
-              {subtitles && <track kind="subtitles" label="Subtítulos" srcLang="es" src={subtitles} default onError={() => setNotice('No se pudo cargar la pista. Comprobá que sea WebVTT y permita CORS.')} />}
+              {subtitles && <track kind="subtitles" label="Subtítulos" srcLang="es" src={subtitles} default />}
             </video>
           )}
-
           {!started && <>
             <Art key={current.image} src={current.image} color="#4a2922" className="absolute inset-0 -z-20 size-full object-cover" />
             <div className="absolute inset-0 -z-10 bg-[linear-gradient(0deg,#09090ded,transparent_65%),linear-gradient(90deg,#09090d77,#09090d20)]" />
             <div className="absolute inset-0 grid place-items-center">
               {selected ? (
-                <button type="button" onClick={preparePlayback} aria-label={`Reproducir ${current.title}, episodio ${episodeNumber}`} className="grid size-14 place-items-center rounded-full bg-accent text-[#190b04] shadow-lg hover:bg-[#ff865f] sm:size-[70px]"><Icon name="play" size={30} /></button>
+                <div className="flex flex-col items-center gap-2.5">
+                  <button type="button" onClick={preparePlayback} aria-label={`Reproducir ${current.title}, episodio ${episodeNumber}`} className="grid size-14 place-items-center rounded-full bg-accent text-[#190b04] shadow-lg hover:bg-[#ff865f] sm:size-[70px]"><Icon name="play" size={30} /></button>
+                  {canResume && <button type="button" onClick={preparePlayback} className="rounded-lg border border-white/25 bg-[#0b0c10]/90 px-3 py-1.5 text-xs font-bold text-accent hover:border-accent">Continuar en {formatTime(initialProgress!.currentTime)}</button>}
+                </div>
               ) : (
-                <p className="mx-4 rounded-lg bg-canvas/90 px-3 py-2 text-center text-sm text-ink">
-                  {streamsLoading ? 'Buscando streams en las extensiones activas…' : streamsError || 'No hay streams directos para este episodio.'}
-                </p>
+                <p className="mx-4 rounded-lg bg-canvas/90 px-3 py-2 text-center text-sm text-ink">{streamsLoading ? 'Buscando streams en las extensiones activas…' : streamsError || 'No hay streams directos para este episodio.'}</p>
               )}
             </div>
             <div className="pointer-events-none absolute bottom-3 left-4 sm:bottom-5 sm:left-6">
@@ -1044,16 +975,10 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
         </div>
         {(loading || error) && <div role={error ? 'alert' : 'status'} className="border-t border-line px-4 py-3 text-sm text-muted">
           <p>{error || (retriedAsHls ? 'Reintentando como flujo HLS…' : 'Cargando fuente…')}</p>
-          {error && rawUrl && (
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <button type="button" onClick={() => void copyStreamUrl()} className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-xs font-bold text-ink hover:border-accent hover:text-accent">
-                <Icon name="copy" size={14} />{copied ? '¡Enlace copiado!' : 'Copiar enlace (VLC)'}
-              </button>
-              <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-xs font-bold text-ink hover:border-accent hover:text-accent">
-                <Icon name="external" size={14} />Abrir directo
-              </a>
-            </div>
-          )}
+          {error && rawUrl && <div className="mt-2.5 flex flex-wrap gap-2">
+            <button type="button" onClick={() => void copyStreamUrl()} className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-xs font-bold text-ink hover:border-accent hover:text-accent"><Icon name="copy" size={14} />{copied ? '¡Enlace copiado!' : 'Copiar enlace (VLC)'}</button>
+            <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-xs font-bold text-ink hover:border-accent hover:text-accent"><Icon name="external" size={14} />Abrir directo</a>
+          </div>}
         </div>}
         <nav aria-label="Navegación de episodios" className="grid grid-cols-2 items-center gap-2 border-t border-line p-3 sm:grid-cols-[auto_1fr_auto]">
           <button type="button" disabled={chapter === 0} onClick={() => move(chapter - 1)} className={navButton}><Icon name="left" size={17} />Anterior</button>
@@ -1063,7 +988,6 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
           </div>
           <button type="button" disabled={chapter === count - 1} onClick={() => move(chapter + 1)} className={`${navButton} justify-end`}>Siguiente<Icon name="right" size={17} /></button>
         </nav>
-
         {stremio && stremio.episodes.length > 1 && (
           <div className="border-t border-line p-3">
             <p className="mb-2 text-xs font-bold tracking-wide text-muted uppercase">Episodios ({stremio.episodes.length})</p>
@@ -1082,76 +1006,41 @@ function VideoPlayer({ catalog, stremio }: { catalog?: CatalogPlayback; stremio?
         <h3 className="font-display text-2xl font-bold tracking-wide uppercase">Fuente y calidad</h3>
         <div className="mt-3 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
           <label className="grid gap-1.5 text-sm font-bold">Fuente
-            <select className={playerField} value={sourceId} disabled={!options.length} onChange={(event) => {
-              const next = event.target.value
-              if (started) preparePlayback()
-              setSourceId(next)
-              setNotice('')
-            }}>
+            <select className={playerField} value={sourceId} disabled={!options.length} onChange={(e) => { if (started) preparePlayback(); setSourceId(e.target.value); setNotice('') }}>
               {!options.length && <option value="">{streamsLoading ? 'Buscando…' : 'Sin fuentes'}</option>}
               {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>
           </label>
           <label className="grid gap-1.5 text-sm font-bold">Calidad
-            <select className={playerField} value={quality} disabled={!effectiveIsHls || levels.length < 2} onChange={(event) => {
-              const next = Number(event.target.value)
-              if (engine.current) engine.current.loadLevel = next
-              setQuality(next)
-            }}>
+            <select className={playerField} value={quality} disabled={!effectiveIsHls || levels.length < 2} onChange={(e) => { const next = Number(e.target.value); if (engine.current) engine.current.loadLevel = next; setQuality(next) }}>
               <option value={-1}>{!selected ? 'No disponible' : isEmbed ? 'Embed' : effectiveIsHls ? 'Automática' : 'Original'}</option>
               {levels.map((level) => <option key={level.index} value={level.index}>{level.label}</option>)}
             </select>
           </label>
         </div>
-
         {stremio?.proxy && !isEmbed && (
           <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs font-bold text-ink">
             <input type="checkbox" checked={useProxyForVideo} onChange={(e) => { setUseProxyForVideo(e.target.checked); if (started) preparePlayback() }} className="accent-accent" />
             Usar proxy local para vídeo (evita CORS)
           </label>
         )}
-
-        <p className="mt-2 text-xs text-muted">
-          {streamsLoading ? 'Consultando extensiones activas…'
-            : !selected ? 'Los manifiestos activos no devolvieron enlaces directos reproducibles en navegador.'
-              : isEmbed ? 'Modo iframe/embed detectado: reproduce directamente desde el servidor original.'
-                : effectiveIsHls ? 'Flujo HLS detectado: las resoluciones dependen del manifiesto.'
-                  : 'Vídeo directo en su calidad original.'}
-        </p>
-
-        {torrentCount > 0 && (
-          <p className="mt-2 rounded-lg border border-line bg-canvas px-2.5 py-2 text-xs text-muted">
-            Se omitieron {torrentCount} {torrentCount === 1 ? 'stream torrent' : 'streams torrent'} (<code>infoHash</code>): el navegador no reproduce P2P directamente.
-          </p>
-        )}
-
+        {torrentCount > 0 && <p className="mt-2 rounded-lg border border-line bg-canvas px-2.5 py-2 text-xs text-muted">Se omitieron {torrentCount} streams torrent.</p>}
         {externalStreams.length > 0 && (
           <div className="mt-3 grid gap-1.5 border-t border-line pt-3">
-            <p className="text-xs font-bold tracking-wide text-muted uppercase">Enlaces externos de addons</p>
-            {externalStreams.map((ext) => (
-              <a key={ext.id} href={ext.url} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-2.5 text-xs font-bold text-ink hover:border-accent hover:text-accent">
-                <span className="truncate">{ext.label}</span>
-                <Icon name="external" size={14} />
-              </a>
-            ))}
+            {externalStreams.map((ext) => <a key={ext.id} href={ext.url} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-2.5 text-xs font-bold text-ink hover:border-accent hover:text-accent"><span className="truncate">{ext.label}</span><Icon name="external" size={14} /></a>)}
           </div>
         )}
-
         <form onSubmit={addExternal} noValidate className="mt-5 grid gap-2.5 border-t border-line pt-4">
           <h3 className="font-display text-2xl font-bold tracking-wide uppercase">Enlaces externos</h3>
-          <label className="grid gap-1.5 text-sm font-bold">Tipo de enlace
-            <select className={playerField} value={kind} onChange={(event) => { setKind(event.target.value as ExternalKind); setNotice('') }}>
-              <option value="hls">Manifiesto HLS (.m3u8)</option>
-              <option value="video">Vídeo directo (MP4 / WebM)</option>
-              <option value="embed">Reproductor Embed (iframe)</option>
-              <option value="vtt">Complemento: subtítulos (.vtt)</option>
-            </select>
-          </label>
-          <label className="grid gap-1.5 text-sm font-bold">URL del recurso
-            <input type="url" className={playerField} value={url} onChange={(event) => { setUrl(event.target.value); setNotice('') }} placeholder="https://…" required />
-          </label>
+          <select className={playerField} value={kind} onChange={(e) => setKind(e.target.value as ExternalKind)}>
+            <option value="hls">Manifiesto HLS (.m3u8)</option>
+            <option value="video">Vídeo directo (MP4 / WebM)</option>
+            <option value="embed">Reproductor Embed (iframe)</option>
+            <option value="vtt">Subtítulos (.vtt)</option>
+          </select>
+          <input type="url" className={playerField} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required />
           <button type="submit" className="flex min-h-11 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-extrabold text-[#190b04] hover:bg-[#ff865f]"><Icon name="plus" size={17} />{kind === 'vtt' ? 'Añadir subtítulos' : 'Cargar fuente'}</button>
-          {notice && <p role="status" className="break-words text-sm text-ink">{notice}</p>}
+          {notice && <p role="status" className="text-sm text-ink">{notice}</p>}
         </form>
       </div>
     </div>
@@ -1165,6 +1054,7 @@ export default function App() {
   const [saved, setSaved] = useState<number[]>(() => readStorage<number[]>(STORAGE_KEYS.saved, []))
   const [savedStremio, setSavedStremio] = useState<StremioMetaPreview[]>(() => readStorage<StremioMetaPreview[]>(STORAGE_KEYS.savedStremio, []))
   const [history, setHistory] = useState<StremioMetaPreview[]>(() => readStorage<StremioMetaPreview[]>(STORAGE_KEYS.history, []))
+  const [progressMap, setProgressMap] = useState<Record<string, WatchProgress>>(() => readStorage<Record<string, WatchProgress>>(STORAGE_KEYS.progress, {}))
   const [addons, setAddons] = useState<Addon[]>(() => readStorage<Addon[]>(STORAGE_KEYS.addons, []))
   const [proxy, setProxy] = useState<string>(() => readStorage<string>(STORAGE_KEYS.proxy, DEFAULT_LOCAL_PROXY))
   const [dismissedDefaults, setDismissedDefaults] = useState<string[]>(() => readStorage<string[]>(STORAGE_KEYS.dismissedDefaults, []))
@@ -1173,10 +1063,8 @@ export default function App() {
   const [stremioCatalog, setStremioCatalog] = useState<StremioMetaPreview[]>([])
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogNotice, setCatalogNotice] = useState('')
-
   const [stremioSearchResults, setStremioSearchResults] = useState<StremioMetaPreview[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
-
   const [stremioMetaEpisodes, setStremioMetaEpisodes] = useState<StremioVideo[]>([])
   const [stremioMetaLoading, setStremioMetaLoading] = useState(false)
   const [stremioMetaDesc, setStremioMetaDesc] = useState('')
@@ -1191,6 +1079,7 @@ export default function App() {
   useEffect(() => { writeStorage(STORAGE_KEYS.saved, saved) }, [saved])
   useEffect(() => { writeStorage(STORAGE_KEYS.savedStremio, savedStremio) }, [savedStremio])
   useEffect(() => { writeStorage(STORAGE_KEYS.history, history) }, [history])
+  useEffect(() => { writeStorage(STORAGE_KEYS.progress, progressMap) }, [progressMap])
   useEffect(() => { writeStorage(STORAGE_KEYS.addons, addons) }, [addons])
   useEffect(() => { writeStorage(STORAGE_KEYS.proxy, proxy) }, [proxy])
   useEffect(() => { writeStorage(STORAGE_KEYS.dismissedDefaults, dismissedDefaults) }, [dismissedDefaults])
@@ -1213,21 +1102,13 @@ export default function App() {
   useEffect(() => {
     if (autoTriedRef.current) return
     autoTriedRef.current = true
-    const missing = PRELOADED_ADDONS.filter((preset) =>
-      !addons.some((a) => a.url === preset.manifestUrl) && !dismissedDefaults.includes(preset.manifestUrl),
-    )
+    const missing = PRELOADED_ADDONS.filter((preset) => !addons.some((a) => a.url === preset.manifestUrl) && !dismissedDefaults.includes(preset.manifestUrl))
     if (!missing.length) return
-    void Promise.allSettled(missing.map(async (preset) => {
-      const data = await fetchJson<unknown>(preset.manifestUrl, proxy)
-      return parseAddon(data, preset.manifestUrl, preset.configureUrl)
-    })).then((results) => {
-      const loaded: Addon[] = []
-      results.forEach((res) => {
-        if (res.status === 'fulfilled') loaded.push(res.value)
-      })
+    void Promise.allSettled(missing.map(async (preset) => parseAddon(await fetchJson<unknown>(preset.manifestUrl, proxy), preset.manifestUrl, preset.configureUrl))).then((results) => {
+      const loaded = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
       if (loaded.length) {
-        setAddons((previous) => {
-          const map = new Map(previous.map((a) => [a.url, a]))
+        setAddons((prev) => {
+          const map = new Map(prev.map((a) => [a.url, a]))
           loaded.forEach((a) => { if (!map.has(a.url)) map.set(a.url, a) })
           return [...map.values()]
         })
@@ -1235,214 +1116,97 @@ export default function App() {
     })
   }, [addons, dismissedDefaults, proxy])
 
-  const activeStremioAddons = useMemo(
-    () => addons.filter((addon): addon is StremioAddon => addon.format === 'stremio' && addon.enabled),
-    [addons],
-  )
+  const activeStremioAddons = useMemo(() => addons.filter((a): a is StremioAddon => a.format === 'stremio' && a.enabled), [addons])
 
   useEffect(() => {
-    if (!activeStremioAddons.length) {
-      setStremioCatalog([])
-      setCatalogNotice('')
-      setCatalogLoading(false)
-      return
-    }
+    if (!activeStremioAddons.length) { setStremioCatalog([]); setCatalogNotice(''); setCatalogLoading(false); return }
     let cancelled = false
-    const tasks = activeStremioAddons.flatMap((addon) =>
-      getBrowseCatalogs(addon).map((cat) => ({ addon, cat })),
-    )
-    if (!tasks.length) {
-      setStremioCatalog([])
-      setCatalogNotice('Las extensiones activas no exponen catálogos abiertos.')
-      setCatalogLoading(false)
-      return
-    }
-    setCatalogLoading(true)
-    setCatalogNotice('')
-    void Promise.allSettled(
-      tasks.map(async ({ addon, cat }) => {
-        const path = `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}.json`
-        const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, path), proxy)
-        return (Array.isArray(data.metas) ? data.metas : [])
-          .map((m) => normalizeMetaPreview(m, addon))
-          .filter((m): m is StremioMetaPreview => Boolean(m))
-      }),
-    ).then((results) => {
+    const tasks = activeStremioAddons.flatMap((addon) => getBrowseCatalogs(addon).map((cat) => ({ addon, cat })))
+    if (!tasks.length) { setStremioCatalog([]); setCatalogNotice('Las extensiones activas no exponen catálogos abiertos.'); setCatalogLoading(false); return }
+    setCatalogLoading(true); setCatalogNotice('')
+    void Promise.allSettled(tasks.map(async ({ addon, cat }) => {
+      const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}.json`), proxy)
+      return (Array.isArray(data.metas) ? data.metas : []).map((m) => normalizeMetaPreview(m, addon)).filter((m): m is StremioMetaPreview => Boolean(m))
+    })).then((results) => {
       if (cancelled) return
       const merged: StremioMetaPreview[] = []
       const seen = new Set<string>()
       let failures = 0
-      results.forEach((res) => {
-        if (res.status === 'rejected') {
-          failures += 1
-          return
-        }
-        res.value.forEach((item) => {
-          const key = stremioKey(item)
-          if (!seen.has(key)) {
-            seen.add(key)
-            merged.push(item)
-          }
-        })
-      })
-      setStremioCatalog(merged)
-      setCatalogLoading(false)
-      if (!merged.length && failures === tasks.length) {
-        setCatalogNotice('No se pudo descargar el catálogo de las extensiones.')
-      }
+      results.forEach((r) => { if (r.status === 'rejected') { failures += 1; return } r.value.forEach((item) => { const k = stremioKey(item); if (!seen.has(k)) { seen.add(k); merged.push(item) } }) })
+      setStremioCatalog(merged); setCatalogLoading(false)
+      if (!merged.length && failures === tasks.length) setCatalogNotice('No se pudo descargar el catálogo de las extensiones.')
     })
     return () => { cancelled = true }
   }, [activeStremioAddons, proxy])
 
   useEffect(() => {
     const trimmed = query.trim()
-    if (!trimmed || !activeStremioAddons.length) {
-      setStremioSearchResults([])
-      setSearchLoading(false)
-      return
-    }
+    if (!trimmed || !activeStremioAddons.length) { setStremioSearchResults([]); setSearchLoading(false); return }
     let cancelled = false
     const timer = window.setTimeout(() => {
-      const tasks = activeStremioAddons.flatMap((addon) =>
-        getSearchCatalogs(addon).map((cat) => ({ addon, cat })),
-      )
-      if (!tasks.length) {
-        setStremioSearchResults([])
-        setSearchLoading(false)
-        return
-      }
+      const tasks = activeStremioAddons.flatMap((addon) => getSearchCatalogs(addon).map((cat) => ({ addon, cat })))
+      if (!tasks.length) { setStremioSearchResults([]); setSearchLoading(false); return }
       setSearchLoading(true)
-      void Promise.allSettled(
-        tasks.map(async ({ addon, cat }) => {
-          const path = `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(trimmed)}.json`
-          const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, path), proxy)
-          return (Array.isArray(data.metas) ? data.metas : [])
-            .map((m) => normalizeMetaPreview(m, addon))
-            .filter((m): m is StremioMetaPreview => Boolean(m))
-        }),
-      ).then((results) => {
+      void Promise.allSettled(tasks.map(async ({ addon, cat }) => {
+        const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(trimmed)}.json`), proxy)
+        return (Array.isArray(data.metas) ? data.metas : []).map((m) => normalizeMetaPreview(m, addon)).filter((m): m is StremioMetaPreview => Boolean(m))
+      })).then((results) => {
         if (cancelled) return
         const merged: StremioMetaPreview[] = []
         const seen = new Set<string>()
-        results.forEach((res) => {
-          if (res.status !== 'fulfilled') return
-          res.value.forEach((item) => {
-            const key = stremioKey(item)
-            if (!seen.has(key)) {
-              seen.add(key)
-              merged.push(item)
-            }
-          })
-        })
-        setStremioSearchResults(merged)
-        setSearchLoading(false)
+        results.forEach((r) => { if (r.status !== 'fulfilled') return; r.value.forEach((item) => { const k = stremioKey(item); if (!seen.has(k)) { seen.add(k); merged.push(item) } }) })
+        setStremioSearchResults(merged); setSearchLoading(false)
       })
     }, 350)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
+    return () => { cancelled = true; window.clearTimeout(timer) }
   }, [query, activeStremioAddons, proxy])
 
   useEffect(() => {
-    if (!details || details.kind !== 'stremio') {
-      setStremioMetaEpisodes([])
-      setStremioMetaDesc('')
-      setStremioMetaLoading(false)
-      return
-    }
+    if (!details || details.kind !== 'stremio') { setStremioMetaEpisodes([]); setStremioMetaDesc(''); setStremioMetaLoading(false); return }
     const target = details.item
     let cancelled = false
     const owner = activeStremioAddons.find((a) => a.url === target.addonUrl && supportsResource(a.manifest, 'meta', target.type, target.id))
     const others = activeStremioAddons.filter((a) => a.url !== target.addonUrl && supportsResource(a.manifest, 'meta', target.type, target.id))
     const candidates = owner ? [owner, ...others] : others
-
     const initialDesc = target.description ?? ''
     setStremioMetaDesc(initialDesc)
-    if (initialDesc) {
-      void translateToEs(initialDesc).then((esText) => {
-        if (!cancelled) setStremioMetaDesc(esText)
-      })
-    }
+    if (initialDesc) void translateToEs(initialDesc).then((esText) => { if (!cancelled) setStremioMetaDesc(esText) })
     setStremioMetaEpisodes([])
-    if (!candidates.length) {
-      setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }])
-      setStremioMetaLoading(false)
-      return
-    }
+    if (!candidates.length) { setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }]); setStremioMetaLoading(false); return }
     setStremioMetaLoading(true)
-    const path = `meta/${encodeURIComponent(target.type)}/${encodeURIComponent(target.id)}.json`
     void (async () => {
       for (const candidate of candidates) {
         try {
-          const data = await fetchJson<{ meta?: { description?: string; videos?: StremioVideo[] } }>(stremioEndpoint(candidate.url, path), proxy)
+          const data = await fetchJson<{ meta?: { description?: string; videos?: StremioVideo[] } }>(stremioEndpoint(candidate.url, `meta/${encodeURIComponent(target.type)}/${encodeURIComponent(target.id)}.json`), proxy)
           if (cancelled) return
-          const meta = data.meta
-          if (meta?.description) {
-            setStremioMetaDesc(meta.description)
-            void translateToEs(meta.description).then((esText) => {
-              if (!cancelled) setStremioMetaDesc(esText)
-            })
-          }
-          const videos = Array.isArray(meta?.videos) ? sortStremioVideos(meta.videos) : []
+          if (data.meta?.description) { setStremioMetaDesc(data.meta.description); void translateToEs(data.meta.description).then((esText) => { if (!cancelled) setStremioMetaDesc(esText) }) }
+          const videos = Array.isArray(data.meta?.videos) ? sortStremioVideos(data.meta.videos) : []
           setStremioMetaEpisodes(videos.length ? videos : [{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }])
           setStremioMetaLoading(false)
           return
-        } catch {
-          // Try next addon providing meta.
-        }
+        } catch { /* next */ }
       }
-      if (!cancelled) {
-        setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }])
-        setStremioMetaLoading(false)
-      }
+      if (!cancelled) { setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }]); setStremioMetaLoading(false) }
     })()
     return () => { cancelled = true }
   }, [details, activeStremioAddons, proxy])
 
   useEffect(() => {
-    if (!details || details.kind !== 'demo' || !activeStremioAddons.length) {
-      setDemoStremioMatches([])
-      setDemoMatchesLoading(false)
-      return
-    }
+    if (!details || details.kind !== 'demo' || !activeStremioAddons.length) { setDemoStremioMatches([]); setDemoMatchesLoading(false); return }
     const title = series[details.index].title
-    const tasks = activeStremioAddons.flatMap((addon) =>
-      getSearchCatalogs(addon).slice(0, 1).map((cat) => ({ addon, cat })),
-    )
-    if (!tasks.length) {
-      setDemoStremioMatches([])
-      setDemoMatchesLoading(false)
-      return
-    }
+    const tasks = activeStremioAddons.flatMap((addon) => getSearchCatalogs(addon).slice(0, 1).map((cat) => ({ addon, cat })))
+    if (!tasks.length) { setDemoStremioMatches([]); setDemoMatchesLoading(false); return }
     let cancelled = false
-    setDemoMatchesLoading(true)
-    setDemoStremioMatches([])
-    void Promise.allSettled(
-      tasks.map(async ({ addon, cat }) => {
-        const path = `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(title)}.json`
-        const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, path), proxy)
-        return (Array.isArray(data.metas) ? data.metas : [])
-          .map((m) => normalizeMetaPreview(m, addon))
-          .filter((m): m is StremioMetaPreview => Boolean(m))
-          .slice(0, 4)
-      }),
-    ).then((results) => {
+    setDemoMatchesLoading(true); setDemoStremioMatches([])
+    void Promise.allSettled(tasks.map(async ({ addon, cat }) => {
+      const data = await fetchJson<{ metas?: unknown[] }>(stremioEndpoint(addon.url, `catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(title)}.json`), proxy)
+      return (Array.isArray(data.metas) ? data.metas : []).map((m) => normalizeMetaPreview(m, addon)).filter((m): m is StremioMetaPreview => Boolean(m)).slice(0, 4)
+    })).then((results) => {
       if (cancelled) return
       const seen = new Set<string>()
       const matches: StremioMetaPreview[] = []
-      results.forEach((res) => {
-        if (res.status !== 'fulfilled') return
-        res.value.forEach((item) => {
-          const key = stremioKey(item)
-          if (!seen.has(key)) {
-            seen.add(key)
-            matches.push(item)
-          }
-        })
-      })
-      setDemoStremioMatches(matches.slice(0, 6))
-      setDemoMatchesLoading(false)
+      results.forEach((r) => { if (r.status !== 'fulfilled') return; r.value.forEach((item) => { const k = stremioKey(item); if (!seen.has(k)) { seen.add(k); matches.push(item) } }) })
+      setDemoStremioMatches(matches.slice(0, 6)); setDemoMatchesLoading(false)
     })
     return () => { cancelled = true }
   }, [details, activeStremioAddons, proxy])
@@ -1455,61 +1219,41 @@ export default function App() {
       (!searching || normalize(`${item.title} ${item.subtitle} ${item.genres.join(' ')} ${item.arc ?? ''}`).includes(normalize(query.trim())))
   })
 
-  const filteredStremioCatalog = (view === 'Mi lista' ? savedStremio : stremioCatalog).filter((item) =>
-    view === 'Mi lista' || matchesSelectedGenre(item.genres, genre),
-  )
-
-  const stremioCatalogMatches = useMemo(() => {
-    if (!searching) return []
-    const q = normalize(query.trim())
-    return stremioCatalog.filter((item) =>
-      normalize(`${item.name} ${item.genres?.join(' ') ?? ''} ${item.addonName}`).includes(q),
-    )
-  }, [searching, query, stremioCatalog])
+  const filteredStremioCatalog = (view === 'Mi lista' ? savedStremio : stremioCatalog).filter((item) => view === 'Mi lista' || matchesSelectedGenre(item.genres, genre))
 
   const combinedStremioSearch = useMemo(() => {
+    if (!searching) return []
+    const q = normalize(query.trim())
+    const catalogHits = stremioCatalog.filter((item) => normalize(`${item.name} ${item.genres?.join(' ') ?? ''} ${item.addonName}`).includes(q))
     const map = new Map<string, StremioMetaPreview>()
-    ;[...stremioSearchResults, ...stremioCatalogMatches].forEach((item) => {
-      map.set(stremioKey(item), item)
-    })
+    ;[...stremioSearchResults, ...catalogHits].forEach((item) => map.set(stremioKey(item), item))
     return [...map.values()]
-  }, [stremioSearchResults, stremioCatalogMatches])
+  }, [searching, query, stremioSearchResults, stremioCatalog])
 
   const activeDemo = details?.kind === 'demo' ? series[details.index] : null
   let playback: CatalogPlayback | undefined
   if (details?.kind === 'demo' && activeDemo) {
-    const sources = addons
-      .filter((addon): addon is LocalAddon => addon.format === 'aniverse' && addon.enabled)
-      .flatMap((addon) => addon.sources
-        .filter((source) => source.anime === animeIds[details.index])
-        .map((source) => ({ ...source, provider: addon.name })))
+    const sources = addons.filter((a): a is LocalAddon => a.format === 'aniverse' && a.enabled).flatMap((a) => a.sources.filter((s) => s.anime === animeIds[details.index]).map((s) => ({ ...s, provider: a.name })))
     if (sources.length) {
-      const exactEpisodes = sources.flatMap((source) => source.episode === undefined ? [] : [source.episode])
-      const start = details.showEpisode && activeDemo.episode ? activeDemo.episode
-        : exactEpisodes.length ? Math.max(...exactEpisodes) : activeDemo.episode ?? 1
+      const exactEpisodes = sources.flatMap((s) => s.episode === undefined ? [] : [s.episode])
+      const start = details.showEpisode && activeDemo.episode ? activeDemo.episode : exactEpisodes.length ? Math.max(...exactEpisodes) : activeDemo.episode ?? 1
       const episodes = [...new Set([...exactEpisodes, start])].sort((a, b) => a - b)
       playback = { index: details.index, episodes, initial: episodes.indexOf(start), sources }
     }
   }
 
+  const activeDetailsKey = details?.kind === 'stremio' ? stremioKey(details.item) : ''
+  const activeProgress = activeDetailsKey ? progressMap[activeDetailsKey] : undefined
+  const initialChapter = details?.kind === 'stremio' ? (details.initialChapter ?? activeProgress?.episodeIndex ?? 0) : 0
+
   const stremioPlayback: StremioPlayback | undefined = details?.kind === 'stremio' && stremioMetaEpisodes.length
-    ? {
-        title: details.item.name,
-        image: details.item.background ?? details.item.poster ?? '',
-        type: details.item.type,
-        itemId: details.item.id,
-        episodes: stremioMetaEpisodes,
-        initial: 0,
-        addons: activeStremioAddons,
-        proxy,
-      }
+    ? { title: details.item.name, image: details.item.background ?? details.item.poster ?? '', type: details.item.type, itemId: details.item.id, episodes: stremioMetaEpisodes, initial: Math.min(initialChapter, Math.max(0, stremioMetaEpisodes.length - 1)), addons: activeStremioAddons, proxy }
     : undefined
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === '/' && !event.metaKey && !event.ctrlKey && !dialog.current?.open && !addonDialog.current?.open && !(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]'))) {
-        event.preventDefault()
-        search.current?.focus()
+        event.preventDefault(); search.current?.focus()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1521,39 +1265,33 @@ export default function App() {
     if (!details && dialog.current?.open) dialog.current.close()
   }, [details])
 
-  function navigate(next: View) {
-    setView(next)
-    setQuery('')
-    setGenre('Todos')
-    window.scrollTo(0, 0)
-  }
-
-  function toggleSaved(index: number) {
-    setSaved((previous) => previous.includes(index) ? previous.filter((i) => i !== index) : [...previous, index])
-  }
-
-  function toggleSavedStremio(item: StremioMetaPreview) {
-    const key = stremioKey(item)
-    setSavedStremio((previous) => previous.some((x) => stremioKey(x) === key) ? previous.filter((x) => stremioKey(x) !== key) : [...previous, item])
-  }
-
-  function openDemo(index: number, showEpisode = false) {
-    setDetails({ kind: 'demo', index, showEpisode })
-  }
+  function navigate(next: View) { setView(next); setQuery(''); setGenre('Todos'); window.scrollTo(0, 0) }
+  function toggleSaved(index: number) { setSaved((prev) => prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]) }
+  function toggleSavedStremio(item: StremioMetaPreview) { const k = stremioKey(item); setSavedStremio((prev) => prev.some((x) => stremioKey(x) === k) ? prev.filter((x) => stremioKey(x) !== k) : [...prev, item]) }
+  function openDemo(index: number, showEpisode = false) { setDetails({ kind: 'demo', index, showEpisode }) }
 
   function openStremio(item: StremioMetaPreview) {
-    setDetails({ kind: 'stremio', item })
-    setHistory((previous) => {
-      const key = stremioKey(item)
-      const filtered = previous.filter((x) => stremioKey(x) !== key)
-      return [item, ...filtered].slice(0, 12)
-    })
+    const k = stremioKey(item)
+    const savedProgress = progressMap[k]
+    setDetails({ kind: 'stremio', item, initialChapter: savedProgress?.episodeIndex ?? 0 })
+    setHistory((prev) => [item, ...prev.filter((x) => stremioKey(x) !== k)].slice(0, 12))
+  }
+
+  function handleProgress(item: StremioMetaPreview, progress: WatchProgress) {
+    const k = stremioKey(item)
+    setProgressMap((prev) => ({ ...prev, [k]: progress }))
+    setHistory((prev) => [item, ...prev.filter((x) => stremioKey(x) !== k)].slice(0, 12))
+  }
+
+  function clearRecentEpisodes() {
+    setHistory([])
+    setProgressMap({})
   }
 
   const isStremioSaved = (item: StremioMetaPreview) => savedStremio.some((x) => stremioKey(x) === stremioKey(item))
 
   return <div className="relative min-h-screen overflow-x-hidden text-ink">
-    <header className="sticky top-0 z-30 border-b border-white/12 bg-[#0a0a0a] shadow-[0_8px_28px_#0005] supports-backdrop-filter:bg-black/78 supports-backdrop-filter:backdrop-blur-xl supports-backdrop-filter:backdrop-saturate-150 [@media(max-height:440px)_and_(orientation:landscape)]:static">
+    <header className="sticky top-0 z-30 border-b border-white/12 bg-[#0a0a0a] shadow-[0_8px_28px_#0005] supports-backdrop-filter:bg-black/78 supports-backdrop-filter:backdrop-blur-xl supports-backdrop-filter:backdrop-saturate-150">
       <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-3 sm:px-8 lg:grid-cols-[auto_auto_minmax(140px,1fr)_auto] lg:gap-x-6 lg:px-12 xl:gap-x-10">
         <button type="button" onClick={() => navigate('Inicio')} aria-label="WAZAANIMES, inicio" className="col-start-1 row-start-1 flex min-h-[60px] w-fit items-center gap-2.5 lg:min-h-[68px]">
           <span className="grid size-9 place-items-center rounded-[10px] bg-accent text-[#170a05]"><Icon name="flame" size={23} /></span>
@@ -1569,7 +1307,7 @@ export default function App() {
         </button>
         <div className="relative col-span-2 col-start-1 row-start-2 mb-1.5 w-full justify-self-end lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:mb-0 lg:max-w-[320px]">
           <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted"><Icon name="search" size={17} /></span>
-          <input ref={search} type="search" aria-label="Buscar anime o serie" placeholder="Buscar anime o serie..." value={query} onChange={(event) => setQuery(event.target.value)} className="h-11 w-full appearance-none rounded-xl border border-white/15 bg-white/7 pr-11 pl-10 text-base text-ink transition-colors placeholder:text-muted focus:border-accent lg:text-sm [&::-webkit-search-cancel-button]:hidden" />
+          <input ref={search} type="search" aria-label="Buscar anime o serie" placeholder="Buscar anime o serie..." value={query} onChange={(e) => setQuery(e.target.value)} className="h-11 w-full appearance-none rounded-xl border border-white/15 bg-white/7 pr-11 pl-10 text-base text-ink transition-colors placeholder:text-muted focus:border-accent lg:text-sm [&::-webkit-search-cancel-button]:hidden" />
           {query ? <button type="button" onClick={() => { setQuery(''); search.current?.focus() }} aria-label="Borrar búsqueda" className="absolute top-0 right-0 grid size-11 place-items-center text-muted hover:text-white"><Icon name="close" size={17} /></button> : <kbd aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded border border-[#393a43] text-sm text-muted sm:grid">/</kbd>}
         </div>
       </div>
@@ -1578,14 +1316,28 @@ export default function App() {
     <main className="mx-auto max-w-[1440px] px-3 pt-4 pb-12 sm:px-8 sm:pt-6 lg:px-12">
       {!searching && view === 'Inicio' && (
         <section className="mt-2">
-          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-x-4">
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
             <SectionTitle icon="clock">Episodios recientes</SectionTitle>
-            <button type="button" onClick={() => navigate('Explorar')} className="ml-auto flex min-h-11 items-center gap-2 text-sm font-bold text-accent hover:text-[#ffab8b]">Ver catálogo <Icon name="arrow" size={16} /></button>
+            <div className="ml-auto flex items-center gap-3">
+              {history.length > 0 && (
+                <button type="button" onClick={clearRecentEpisodes} className="min-h-10 rounded-lg border border-line bg-panel px-3 text-sm font-bold text-muted hover:border-accent hover:text-accent">
+                  Limpiar
+                </button>
+              )}
+              <button type="button" onClick={() => navigate('Explorar')} className="flex min-h-11 items-center gap-2 text-sm font-bold text-accent hover:text-[#ffab8b]">Ver catálogo <Icon name="arrow" size={16} /></button>
+            </div>
           </div>
           {history.length > 0 ? (
             <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
               {history.map((item) => (
-                <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} />
+                <StremioPosterCard
+                  key={stremioKey(item)}
+                  item={item}
+                  open={() => openStremio(item)}
+                  saved={isStremioSaved(item)}
+                  progress={progressMap[stremioKey(item)]}
+                  showEpisodeBadge
+                />
               ))}
             </div>
           ) : (
@@ -1607,7 +1359,7 @@ export default function App() {
           {filteredStremioCatalog.length > 0 && (
             <div key={`${view}-${genre}-stremio`} className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
               {filteredStremioCatalog.map((item) => (
-                <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} />
+                <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} progress={progressMap[stremioKey(item)]} />
               ))}
             </div>
           )}
@@ -1620,25 +1372,17 @@ export default function App() {
             <SectionTitle icon="search">Resultados de búsqueda</SectionTitle>
             {searchLoading && <span className="text-sm text-muted">Buscando en extensiones…</span>}
           </div>
-          <p role="status" className="mb-5 text-sm text-muted">{matches.length + combinedStremioSearch.length} resultado{(matches.length + combinedStremioSearch.length) === 1 ? '' : 's'} para «{query.trim()}»</p>
-
           {combinedStremioSearch.length > 0 && <>
             <h3 className="mb-3 font-display text-2xl font-bold tracking-wide text-accent uppercase">Desde extensiones ({combinedStremioSearch.length})</h3>
             <div className="mb-8 grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
               {combinedStremioSearch.map((item) => (
-                <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} />
+                <StremioPosterCard key={stremioKey(item)} item={item} open={() => openStremio(item)} saved={isStremioSaved(item)} progress={progressMap[stremioKey(item)]} />
               ))}
             </div>
           </>}
-
-          {matches.length > 0 ? <>
-            {combinedStremioSearch.length > 0 && <h3 className="mb-3 font-display text-2xl font-bold tracking-wide text-muted uppercase">Catálogo local</h3>}
+          {matches.length > 0 && (
             <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
               {matches.map((i) => <PosterCard key={i} index={i} open={() => openDemo(i)} saved={saved.includes(i)} />)}
-            </div>
-          </> : !combinedStremioSearch.length && !searchLoading && (
-            <div className="rounded-xl border border-line bg-panel p-6 text-muted">
-              No encontramos ningún anime ni serie. Probá con otro título o revisá que las extensiones estén activas en <strong>Extensiones</strong>.
             </div>
           )}
         </section>
@@ -1652,12 +1396,9 @@ export default function App() {
               {genres.map((label) => <button key={label} type="button" onClick={() => setGenre(label)} aria-pressed={genre === label} className={`min-h-11 rounded-lg border px-3.5 text-sm font-semibold transition ${genre === label ? 'border-accent bg-accent text-[#190b04]' : 'border-line bg-panel text-muted hover:border-accent/70 hover:text-white'}`}>{label}</button>)}
             </div>}
           </div>
-          {matches.length ? <div key={`${view}-${genre}`} className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
+          <div key={`${view}-${genre}`} className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-6 lg:gap-x-5 motion-safe:animate-enter">
             {matches.map((i) => <PosterCard key={i} index={i} open={() => openDemo(i)} saved={saved.includes(i)} />)}
-          </div> : <div className="rounded-xl border border-line bg-panel p-6 text-muted">
-            <p>Todavía no tienes series guardadas en el catálogo base.</p>
-            <button type="button" onClick={() => navigate('Explorar')} className="mt-2 min-h-11 font-bold text-accent">Explorar el catálogo</button>
-          </div>}
+          </div>
         </section>
       )}
       {!searching && view === 'Inicio' && <VideoPlayer />}
@@ -1667,77 +1408,45 @@ export default function App() {
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-5 text-sm text-muted sm:px-8 lg:px-12"><span className="flex items-center gap-1.5 font-bold text-ink"><span className="text-accent"><Icon name="flame" size={17} /></span>WAZAANIMES</span><span>Extensiones Stremio + proxy local Vite</span></div>
     </footer>
 
-    <AddonPanel
-      addons={addons}
-      onChange={setAddons}
-      proxy={proxy}
-      onProxyChange={setProxy}
-      onDismissDefault={(removedUrl) => setDismissedDefaults((previous) => previous.includes(removedUrl) ? previous : [...previous, removedUrl])}
-      installByUrl={installByUrl}
-      dialog={addonDialog}
-    />
+    <AddonPanel addons={addons} onChange={setAddons} proxy={proxy} onProxyChange={setProxy} onDismissDefault={(removedUrl) => setDismissedDefaults((prev) => prev.includes(removedUrl) ? prev : [...prev, removedUrl])} installByUrl={installByUrl} dialog={addonDialog} />
 
-    <dialog ref={dialog} onClose={() => setDetails(null)} aria-labelledby="details-title" onClick={(event) => { if (event.target === event.currentTarget) setDetails(null) }} className={`fixed inset-0 m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] overflow-auto rounded-2xl border border-line bg-panel p-0 text-ink backdrop:bg-black/75 backdrop:backdrop-blur-sm sm:w-[calc(100%-2rem)] motion-safe:open:animate-enter ${playback || details?.kind === 'stremio' ? 'max-w-[1000px]' : 'max-w-[600px]'}`}>
+    <dialog ref={dialog} onClose={() => setDetails(null)} aria-labelledby="details-title" onClick={(e) => { if (e.target === e.currentTarget) setDetails(null) }} className={`fixed inset-0 m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] overflow-auto rounded-2xl border border-line bg-panel p-0 text-ink backdrop:bg-black/75 backdrop:backdrop-blur-sm sm:w-[calc(100%-2rem)] motion-safe:open:animate-enter ${playback || details?.kind === 'stremio' ? 'max-w-[1000px]' : 'max-w-[600px]'}`}>
       {details?.kind === 'demo' && activeDemo && <div>
         <div className="relative h-48 bg-canvas sm:h-56">
           <Art key={details.index} src={activeDemo.episode ? episode(details.index) : poster(details.index)} color={activeDemo.color} className="size-full object-cover object-[center_35%]" />
-          <div className="absolute inset-0 bg-linear-to-t from-panel via-transparent to-black/40" />
           <button type="button" autoFocus onClick={() => setDetails(null)} aria-label="Cerrar ficha" className="absolute top-3 right-3 grid size-11 place-items-center rounded-lg border border-white/30 bg-[#15161b] hover:text-accent"><Icon name="close" /></button>
         </div>
         <div className="px-5 pt-1 pb-6 sm:px-7">
           <h2 id="details-title" className="font-display text-5xl leading-tight font-extrabold uppercase">{activeDemo.title}</h2>
-          <p className="text-sm font-semibold text-accent">{activeDemo.genres.join(' · ')} · {activeDemo.year}</p>
-          <p className="mt-3 leading-relaxed text-muted">{activeDemo.description}</p>
-
+          <p className="mt-3 text-muted">{activeDemo.description}</p>
           {(demoMatchesLoading || demoStremioMatches.length > 0) && (
-            <div className="mt-4 rounded-xl border border-line bg-canvas p-3.5">
-              <p className="mb-2 text-xs font-bold tracking-wide text-accent uppercase">
-                {demoMatchesLoading ? 'Buscando este anime en tus extensiones Stremio…' : 'Abrir desde extensiones instaladas'}
-              </p>
-              {demoStremioMatches.length > 0 && (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {demoStremioMatches.map((match) => (
-                    <button key={stremioKey(match)} type="button" onClick={() => openStremio(match)} className="flex items-center gap-3 rounded-lg border border-line bg-panel p-2 text-left hover:border-accent">
-                      <Art src={match.poster ?? ''} color="#262936" className="size-12 shrink-0 rounded object-cover" />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold">{match.name}</p>
-                        <p className="truncate text-xs text-muted">{match.addonName}{match.releaseInfo ? ` · ${match.releaseInfo}` : ''}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              {demoStremioMatches.map((match) => <button key={stremioKey(match)} type="button" onClick={() => openStremio(match)} className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-2 text-left hover:border-accent"><Art src={match.poster ?? ''} color="#262936" className="size-12 shrink-0 rounded object-cover" /><p className="truncate text-sm font-bold">{match.name}</p></button>)}
             </div>
           )}
-
-          {playback ? <VideoPlayer key={`local-${details.index}`} catalog={playback} /> : activeDemo.episode && <div className="mt-5 rounded-lg border border-line bg-canvas p-3">
-            <button type="button" aria-expanded={details.showEpisode} aria-controls="episode-information" onClick={() => setDetails({ ...details, showEpisode: !details.showEpisode })} className="flex min-h-11 w-full items-center justify-between gap-3 rounded text-left text-sm font-bold"><span>Episodio {activeDemo.episode} · {activeDemo.arc}</span><Icon name={details.showEpisode ? 'close' : 'right'} size={17} /></button>
-            <div id="episode-information" hidden={!details.showEpisode} className="pb-1 text-sm text-muted">Vista previa del catálogo local. Activá un addon en Extensiones para buscar episodios reales.</div>
-          </div>}
-          <button type="button" aria-pressed={saved.includes(details.index)} onClick={() => toggleSaved(details.index)} className="mt-5 flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-bold text-[#190b04] hover:bg-[#ff865f]"><Icon name={saved.includes(details.index) ? 'check' : 'plus'} size={18} />{saved.includes(details.index) ? 'En mi lista' : 'Añadir a mi lista'}</button>
+          {playback && <VideoPlayer key={`local-${details.index}`} catalog={playback} />}
+          <button type="button" onClick={() => toggleSaved(details.index)} className="mt-5 flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-bold text-[#190b04] hover:bg-[#ff865f]"><Icon name={saved.includes(details.index) ? 'check' : 'plus'} size={18} />{saved.includes(details.index) ? 'En mi lista' : 'Añadir a mi lista'}</button>
         </div>
       </div>}
 
       {details?.kind === 'stremio' && <div>
         <div className="relative h-48 bg-canvas sm:h-56">
           <Art key={stremioKey(details.item)} src={details.item.background ?? details.item.poster ?? ''} color="#262936" className="size-full object-cover object-[center_30%]" />
-          <div className="absolute inset-0 bg-linear-to-t from-panel via-transparent to-black/45" />
           <button type="button" autoFocus onClick={() => setDetails(null)} aria-label="Cerrar ficha" className="absolute top-3 right-3 grid size-11 place-items-center rounded-lg border border-white/30 bg-[#15161b] hover:text-accent"><Icon name="close" /></button>
         </div>
         <div className="px-5 pt-1 pb-6 sm:px-7">
           <h2 id="details-title" className="font-display text-4xl leading-tight font-extrabold uppercase sm:text-5xl">{details.item.name}</h2>
-          <p className="text-sm font-semibold text-accent">
-            {details.item.addonName} · {details.item.genres?.join(' · ') || details.item.type}{details.item.releaseInfo ? ` · ${details.item.releaseInfo}` : ''}
-          </p>
-          {stremioMetaDesc && <p className="mt-3 leading-relaxed text-muted">{stremioMetaDesc}</p>}
-
+          {stremioMetaDesc && <p className="mt-3 text-muted">{stremioMetaDesc}</p>}
           {stremioMetaLoading && <p role="status" className="mt-5 text-sm text-muted">Cargando episodios desde la extensión…</p>}
-          {!stremioMetaLoading && stremioPlayback && <VideoPlayer key={`stremio-${stremioKey(details.item)}`} stremio={stremioPlayback} />}
-
-          <button type="button" aria-pressed={isStremioSaved(details.item)} onClick={() => toggleSavedStremio(details.item)} className="mt-5 flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-bold text-[#190b04] hover:bg-[#ff865f]">
-            <Icon name={isStremioSaved(details.item) ? 'check' : 'plus'} size={18} />
-            {isStremioSaved(details.item) ? 'En mi lista' : 'Añadir a mi lista'}
-          </button>
+          {!stremioMetaLoading && stremioPlayback && (
+            <VideoPlayer
+              key={`stremio-${stremioKey(details.item)}-${initialChapter}`}
+              stremio={stremioPlayback}
+              initialProgress={activeProgress}
+              onProgress={(progress) => handleProgress(details.item, progress)}
+            />
+          )}
+          <button type="button" onClick={() => toggleSavedStremio(details.item)} className="mt-5 flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-bold text-[#190b04] hover:bg-[#ff865f]"><Icon name={isStremioSaved(details.item) ? 'check' : 'plus'} size={18} />{isStremioSaved(details.item) ? 'En mi lista' : 'Añadir a mi lista'}</button>
         </div>
       </div>}
     </dialog>
