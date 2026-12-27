@@ -1028,7 +1028,7 @@ export default function App() {
               <div>
                 <p className="text-xs font-extrabold tracking-widest text-accent uppercase">Hecho por mí</p>
                 <h1 className="mt-1 font-display text-4xl leading-none font-extrabold uppercase sm:text-5xl">
-                  Bienvenido a Waza <span className="text-accent">ANIME</span>
+                  Bienvenido a WAZA <span className="text-accent">ANIMES</span>
                 </h1>
                 <p className="mt-2 text-sm text-muted">Catálogo por extensiones, progreso de episodios y reanudación automática.</p>
               </div>
