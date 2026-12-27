@@ -46,14 +46,14 @@ type WatchProgress = {
 const DEFAULT_LOCAL_PROXY = '/api/proxy?url='
 const translationCache = new Map<string, string>()
 
-async function translateToEs(text: string): Promise<string> {
+async function translateToEs(text: string, signal?: AbortSignal): Promise<string> {
   const clean = text.trim()
   if (!clean) return ''
   const cached = translationCache.get(clean)
   if (cached) return cached
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=${encodeURIComponent(clean)}`
-    const res = await fetch(url)
+    const res = await fetch(url, { signal })
     if (!res.ok) return clean
     const data = (await res.json()) as [[string, string][]]
     const translated = data[0].map((part) => part[0]).join('')
@@ -279,10 +279,18 @@ function applyProxy(targetUrl: string, proxy: string) {
 
 async function fetchJson<T>(targetUrl: string, proxy: string, timeoutMs = 12000, signal?: AbortSignal): Promise<T> {
   const finalUrl = applyProxy(targetUrl, proxy)
-  const combinedSignal = signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs)
-  const response = await fetch(finalUrl, { credentials: 'omit', redirect: 'follow', signal: combinedSignal })
-  if (!response.ok) throw new Error(`Error ${response.status}`)
-  return (await response.json()) as T
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const response = await fetch(finalUrl, { credentials: 'omit', redirect: 'follow', signal: controller.signal })
+    if (!response.ok) throw new Error(`Error ${response.status}`)
+    return (await response.json()) as T
+  } finally {
+    window.clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 function stremioEndpoint(manifestUrl: string, resourcePath: string) {
@@ -522,14 +530,27 @@ function VideoPlayer({
   const engine = useRef<import('hls.js').default | null>(null)
   const lastSavedAtRef = useRef(0)
   const resumeAppliedRef = useRef(false)
+  const onProgressRef = useRef(onProgress)
+  const initialProgressRef = useRef(initialProgress)
+  const chapterRef = useRef(chapter)
+  const sourceIdRef = useRef(choice)
+
+  onProgressRef.current = onProgress
+  initialProgressRef.current = initialProgress
+  chapterRef.current = chapter
 
   const activeStremioEp = stremio.episodes[chapter]
   const rawEpTitle = activeStremioEp?.title || activeStremioEp?.name || ''
+
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
     setTranslatedEpTitle(rawEpTitle)
-    if (rawEpTitle) void translateToEs(rawEpTitle).then((esText) => { if (!cancelled) setTranslatedEpTitle(esText) })
-    return () => { cancelled = true }
+    if (rawEpTitle) {
+      void translateToEs(rawEpTitle, controller.signal).then((esText) => {
+        if (!controller.signal.aborted) setTranslatedEpTitle(esText)
+      })
+    }
+    return () => controller.abort()
   }, [rawEpTitle])
 
   const current = { title: stremio.title, image: activeStremioEp?.thumbnail || stremio.image }
@@ -585,6 +606,7 @@ function VideoPlayer({
   )
   const activeOption = options.find((o) => o.id === choice) ?? options[0]
   const sourceId = activeOption?.id ?? ''
+  sourceIdRef.current = sourceId
   const selected = activeOption?.source
   const rawUrl = selected?.url ?? ''
   const isEmbed = selected?.kind === 'embed'
@@ -599,26 +621,25 @@ function VideoPlayer({
   const subtitles = track[chapter] ?? activeOption?.subtitle
 
   const emitProgress = useCallback((force = false, overrideIndex?: number, overrideEp?: StremioVideo) => {
-    if (!onProgress) return
-    const idx = overrideIndex ?? chapter
+    const cb = onProgressRef.current
+    if (!cb) return
+    const idx = overrideIndex ?? chapterRef.current
     const ep = overrideEp ?? stremio.episodes[idx]
     if (!ep) return
     const el = video.current
-    const currentTime = el ? el.currentTime : (overrideIndex !== undefined ? 0 : initialProgress?.episodeIndex === idx ? initialProgress.currentTime : 0)
-    const duration = el && Number.isFinite(el.duration) ? el.duration : (overrideIndex !== undefined ? 0 : initialProgress?.episodeIndex === idx ? initialProgress.duration : 0)
+    const saved = initialProgressRef.current
+    const currentTime = el ? el.currentTime : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.currentTime : 0)
+    const duration = el && Number.isFinite(el.duration) ? el.duration : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.duration : 0)
     const now = Date.now()
-    if (!force && now - lastSavedAtRef.current < 2500) return
+    if (!force && now - lastSavedAtRef.current < 5000) return
     lastSavedAtRef.current = now
-    onProgress({ episodeIndex: idx, episodeId: ep.id, episodeLabel: episodeDisplayLabel(ep, idx), currentTime, duration, sourceId: sourceId || undefined, updatedAt: now })
-  }, [onProgress, chapter, stremio.episodes, initialProgress, sourceId])
+    cb({ episodeIndex: idx, episodeId: ep.id, episodeLabel: episodeDisplayLabel(ep, idx), currentTime, duration, sourceId: sourceIdRef.current || undefined, updatedAt: now })
+  }, [stremio.episodes])
 
   useEffect(() => {
-    if (activeStremioEp && onProgress) emitProgress(true, chapter, activeStremioEp)
-  }, [activeStremioEp?.id, chapter, emitProgress, onProgress])
-
-  useEffect(() => {
+    if (!started || !effectiveUrl || isEmbed) return
     const element = video.current
-    if (!element || !started || !effectiveUrl || isEmbed) return
+    if (!element) return
     let disposed = false
     let hls: import('hls.js').default | null = null
     resumeAppliedRef.current = false
@@ -634,9 +655,11 @@ function VideoPlayer({
       if (disposed) return
       setLoading(false)
       setError('')
-      if (!resumeAppliedRef.current && initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && (!Number.isFinite(element.duration) || initialProgress.currentTime < element.duration - 5)) {
+      const saved = initialProgressRef.current
+      const idx = chapterRef.current
+      if (!resumeAppliedRef.current && saved && saved.episodeIndex === idx && saved.currentTime > 2 && (!Number.isFinite(element.duration) || saved.currentTime < element.duration - 5)) {
         resumeAppliedRef.current = true
-        try { element.currentTime = initialProgress.currentTime } catch { /* ignore */ }
+        try { element.currentTime = saved.currentTime } catch { /* ignore */ }
       }
       emitProgress(true)
       void element.play().catch(() => { /* ignore */ })
@@ -677,7 +700,7 @@ function VideoPlayer({
       element.removeAttribute('src')
       element.load()
     }
-  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, chapter, initialProgress, emitProgress])
+  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress])
 
   function preparePlayback() {
     setLevels([]); setQuality(-1); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(!isEmbed); setStarted(true)
@@ -873,7 +896,7 @@ export default function App() {
     const controller = new AbortController()
     const candidates = activeStremioAddons.filter((a) => supportsResource(a.manifest, 'meta', target.type, target.id))
     setStremioMetaDesc(target.description ?? '')
-    if (target.description) void translateToEs(target.description).then((t) => { if (!controller.signal.aborted) setStremioMetaDesc(t) })
+    if (target.description) void translateToEs(target.description, controller.signal).then((t) => { if (!controller.signal.aborted) setStremioMetaDesc(t) })
     setStremioMetaEpisodes([])
     if (!candidates.length) { setStremioMetaEpisodes([{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }]); return }
     setStremioMetaLoading(true)
@@ -882,7 +905,7 @@ export default function App() {
         try {
           const data = await fetchJson<{ meta?: { description?: string; videos?: StremioVideo[] } }>(stremioEndpoint(candidate.url, `meta/${encodeURIComponent(target.type)}/${encodeURIComponent(target.id)}.json`), proxy, 12000, controller.signal)
           if (controller.signal.aborted) return
-          if (data.meta?.description) { setStremioMetaDesc(data.meta.description); void translateToEs(data.meta.description).then((t) => { if (!controller.signal.aborted) setStremioMetaDesc(t) }) }
+          if (data.meta?.description) { setStremioMetaDesc(data.meta.description); void translateToEs(data.meta.description, controller.signal).then((t) => { if (!controller.signal.aborted) setStremioMetaDesc(t) }) }
           const videos = Array.isArray(data.meta?.videos) ? sortStremioVideos(data.meta.videos) : []
           setStremioMetaEpisodes(videos.length ? videos : [{ id: target.id, title: target.name, episode: 1, thumbnail: target.background ?? target.poster }])
           setStremioMetaLoading(false)
@@ -952,7 +975,6 @@ export default function App() {
   const handleProgress = useCallback((item: StremioMetaPreview, progress: WatchProgress) => {
     const k = stremioKey(item)
     setProgressMap((prev) => ({ ...prev, [k]: progress }))
-    setHistory((prev) => [item, ...prev.filter((x) => stremioKey(x) !== k)].slice(0, 12))
   }, [])
   function clearRecent() { setHistory([]); setProgressMap({}) }
   const isStremioSaved = (item: StremioMetaPreview) => savedStremio.some((x) => stremioKey(x) === stremioKey(item))
