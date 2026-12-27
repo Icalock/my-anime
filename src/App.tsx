@@ -142,7 +142,8 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const requestSeqRef = useRef(0);
   const sourcesCacheRef = useRef>(new Map());
-  const loadedEpisodeRef = useRef<string>("");
+  const stallTimerRef = useRef<number | null>(null);
+  const directFallbackDoneRef = useRef<string>("");
 
   const animeId = useMemo(() => getAnimeIdFromUrl(), []);
   const [description, setDescription] = useState<string>("");
@@ -164,7 +165,10 @@ export default function App() {
   const [manualFormat, setManualFormat] = useState<"hls" | "mp4">("hls");
   const [manualUrl, setManualUrl] = useState<string>("");
   const [inMyList, setInMyList] = useState<boolean>(false);
-  const [feedback, setFeedback] = useState<string>("");
+
+  const [videoError, setVideoError] = useState<string>("");
+  const [activeRawUrl, setActiveRawUrl] = useState<string>("");
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
 
   const safeIndex = Math.min(Math.max(episodeIndex, 0), Math.max(episodes.length - 1, 0));
   const currentEpisode = episodes[safeIndex];
@@ -179,16 +183,51 @@ export default function App() {
     return list.length > 0 ? list : ["Original"];
   }, [sources]);
 
-  const applyVideoSrc = useCallback((rawUrl: string, format: "hls" | "mp4", proxyEnabled: boolean) => {
-    const clean = rawUrl.trim();
-    if (!clean) return;
-    const finalUrl = proxyEnabled ? buildProxyUrl(clean, format) : clean;
-    const el = videoRef.current;
-    if (el && el.dataset.wazaSrc !== finalUrl) {
-      el.dataset.wazaSrc = finalUrl;
-      el.src = finalUrl;
+  const clearStallTimer = useCallback(() => {
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
     }
   }, []);
+
+  const loadIntoVideo = useCallback(
+    (rawUrl: string, format: "hls" | "mp4", proxyEnabled: boolean, allowFallback: boolean) => {
+      const clean = rawUrl.trim();
+      if (!clean) return;
+
+      clearStallTimer();
+      setVideoError("");
+      setCopiedLink(false);
+      setActiveRawUrl(clean);
+
+      const finalUrl = proxyEnabled ? buildProxyUrl(clean, format) : clean;
+      const el = videoRef.current;
+      if (el) {
+        el.pause();
+        el.removeAttribute("src");
+        el.src = finalUrl;
+        el.load();
+      }
+
+      if (proxyEnabled && allowFallback) {
+        stallTimerRef.current = window.setTimeout(() => {
+          const videoEl = videoRef.current;
+          if (!videoEl || videoEl.readyState >= 2) return;
+          if (directFallbackDoneRef.current === clean) return;
+          directFallbackDoneRef.current = clean;
+          setUseProxy(false);
+          videoEl.pause();
+          videoEl.src = clean;
+          videoEl.load();
+        }, 7000);
+      }
+    },
+    [clearStallTimer]
+  );
+
+  useEffect(() => {
+    return () => clearStallTimer();
+  }, [clearStallTimer]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -216,20 +255,19 @@ export default function App() {
 
     if (cached && cached.length > 0) {
       setSources(cached);
-      setSelectedSourceId((prev) => (cached.some((s) => s.id === prev) ? prev : cached[0].id));
-      setSelectedVariant((prev) => (cached.some((s) => s.variant === prev) ? prev : cached[0].variant));
+      const first = cached[0];
+      setSelectedSourceId(first.id);
+      setSelectedVariant(first.variant);
+      setManualFormat(first.format);
       setIsSearching(false);
-      if (loadedEpisodeRef.current !== epKey) {
-        loadedEpisodeRef.current = epKey;
-        applyVideoSrc(cached[0].url, cached[0].format, useProxy);
-      }
+      loadIntoVideo(first.url, first.format, useProxy, useProxy);
       return;
     }
 
     const controller = new AbortController();
     const seq = ++requestSeqRef.current;
     setIsSearching(true);
-    setFeedback("");
+    setVideoError("");
 
     resolveEpisodeSources(currentEpisode, controller.signal)
       .then((found) => {
@@ -239,27 +277,38 @@ export default function App() {
         if (found.length > 0) {
           sourcesCacheRef.current.set(epKey, found);
           setSources(found);
-          setSelectedSourceId(found[0].id);
-          setSelectedVariant(found[0].variant);
-          loadedEpisodeRef.current = epKey;
-          applyVideoSrc(found[0].url, found[0].format, useProxy);
+          const first = found[0];
+          setSelectedSourceId(first.id);
+          setSelectedVariant(first.variant);
+          setManualFormat(first.format);
+          loadIntoVideo(first.url, first.format, useProxy, useProxy);
         } else {
-          // Conserva fuentes previas si existían para no dejar el selector vacío en "No disponible"
-          const existing = sourcesCacheRef.current.get(epKey);
-          if (!existing || existing.length === 0) {
-            setSources([]);
-            setSelectedSourceId("");
-          }
+          setSources([]);
+          setSelectedSourceId("");
         }
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || seq !== requestSeqRef.current) return;
         setIsSearching(false);
-        setFeedback("No se pudieron actualizar las fuentes; se conservó el estado actual.");
       });
 
     return () => controller.abort();
-  }, [currentEpisode, useProxy, applyVideoSrc]);
+  }, [currentEpisode, useProxy, loadIntoVideo]);
+
+  const handleVideoError = () => {
+    const clean = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
+    const fmt = manualUrl.trim() ? manualFormat : activeSource?.format ?? "mp4";
+
+    if (useProxy && clean && directFallbackDoneRef.current !== clean) {
+      directFallbackDoneRef.current = clean;
+      setUseProxy(false);
+      loadIntoVideo(clean, fmt, false, false);
+      return;
+    }
+
+    clearStallTimer();
+    setVideoError("No se pudo cargar el vídeo.");
+  };
 
   const handleSourceChange = (id: string) => {
     setSelectedSourceId(id);
@@ -267,7 +316,7 @@ export default function App() {
     if (chosen) {
       setSelectedVariant(chosen.variant);
       setManualFormat(chosen.format);
-      applyVideoSrc(chosen.url, chosen.format, useProxy);
+      loadIntoVideo(chosen.url, chosen.format, useProxy, useProxy);
     }
   };
 
@@ -277,35 +326,40 @@ export default function App() {
     if (chosen) {
       setSelectedSourceId(chosen.id);
       setManualFormat(chosen.format);
-      applyVideoSrc(chosen.url, chosen.format, useProxy);
+      loadIntoVideo(chosen.url, chosen.format, useProxy, useProxy);
     }
   };
 
   const handleProxyToggle = (checked: boolean) => {
     setUseProxy(checked);
-    const targetUrl = manualUrl.trim() || activeSource?.url || "";
+    const targetUrl = (manualUrl.trim() || activeSource?.url || "").trim();
     const targetFormat = manualUrl.trim() ? manualFormat : activeSource?.format ?? "mp4";
     if (targetUrl) {
-      const finalUrl = checked ? buildProxyUrl(targetUrl, targetFormat) : targetUrl;
-      if (videoRef.current) {
-        videoRef.current.dataset.wazaSrc = finalUrl;
-        videoRef.current.src = finalUrl;
-      }
+      loadIntoVideo(targetUrl, targetFormat, checked, checked);
     }
   };
 
   const handleManualLoad = () => {
     const clean = manualUrl.trim();
-    if (!clean) {
-      setFeedback("Ingresá una URL https://...");
-      return;
+    if (!clean) return;
+    loadIntoVideo(clean, manualFormat, useProxy, useProxy);
+  };
+
+  const handleCopyLink = async () => {
+    const target = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      setCopiedLink(true);
+    } catch {
+      setCopiedLink(false);
     }
-    setFeedback("");
-    const finalUrl = useProxy ? buildProxyUrl(clean, manualFormat) : clean;
-    if (videoRef.current) {
-      videoRef.current.dataset.wazaSrc = finalUrl;
-      videoRef.current.src = finalUrl;
-    }
+  };
+
+  const handleOpenDirect = () => {
+    const target = (manualUrl.trim() || activeRawUrl || activeSource?.url || "").trim();
+    if (!target) return;
+    window.open(target, "_blank", "noopener,noreferrer");
   };
 
   const canPrev = safeIndex > 0;
@@ -318,8 +372,45 @@ export default function App() {
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
           <div className="aspect-video bg-black">
-            <video ref={videoRef} controls playsInline preload="metadata" className="h-full w-full" />
+            <video
+              ref={videoRef}
+              controls
+              playsInline
+              preload="metadata"
+              onLoadedMetadata={() => {
+                clearStallTimer();
+                setVideoError("");
+              }}
+              onCanPlay={() => {
+                clearStallTimer();
+                setVideoError("");
+              }}
+              onError={handleVideoError}
+              className="h-full w-full"
+            />
           </div>
+
+          {videoError ? (
+            <div className="space-y-2.5 border-t border-zinc-800 bg-zinc-950 px-4 py-3">
+              <p className="text-sm text-zinc-200">{videoError}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm font-semibold hover:border-zinc-500"
+                >
+                  {copiedLink ? "Enlace copiado" : "Copiar enlace"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenDirect}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm font-semibold hover:border-zinc-500"
+                >
+                  Abrir directo
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           <div className="flex min-w-0 items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-900/90 px-4 py-3">
             <button
@@ -428,8 +519,6 @@ export default function App() {
               Cargar
             </button>
           </div>
-
-          {feedback ? <p className="text-xs text-amber-400">{feedback}</p> : null}
         </aside>
       </div>
 
