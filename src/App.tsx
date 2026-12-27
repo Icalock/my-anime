@@ -37,22 +37,6 @@ type WatchProgress = {
   updatedAt: number
 }
 
-type PreloadedAddon = {
-  id: string
-  name: string
-  manifestUrl: string
-  configureUrl?: string
-  note: string
-  category: 'Catálogo' | 'Streams'
-}
-
-const PRELOADED_ADDONS: PreloadedAddon[] = [
-  { id: 'anime-kitsu', name: 'Anime Kitsu', manifestUrl: 'https://anime-kitsu.strem.fun/manifest.json', category: 'Catálogo', note: 'Catálogo completo, buscador y episodios de anime (IDs kitsu).' },
-  { id: 'cinemeta', name: 'Cinemeta (Series y Películas)', manifestUrl: 'https://v3-cinemeta.strem.fun/manifest.json', category: 'Catálogo', note: 'Catálogo oficial de Stremio para series y películas.' },
-  { id: 'anime-layom', name: 'Anime Layom', manifestUrl: 'https://www.anime-layom-test.tech/manifest.json', category: 'Streams', note: 'Manifiesto de streams de anime compatible con Stremio.' },
-  { id: 'animes-addon', name: 'AnimES', manifestUrl: 'https://animes-addon.vercel.app/manifest.json', configureUrl: 'https://animes-addon.vercel.app/configure', category: 'Streams', note: 'Streams de anime en español.' },
-]
-
 const DEFAULT_LOCAL_PROXY = '/api/proxy?url='
 const translationCache = new Map<string, string>()
 
@@ -461,23 +445,6 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
         <button type="button" onClick={() => dialog.current?.close()} aria-label="Cerrar extensiones" className="grid size-11 place-items-center rounded-lg border border-line text-muted hover:text-accent"><Icon name="close" /></button>
       </div>
       <div className="space-y-6 px-5 py-6">
-        <section className="rounded-2xl border border-line bg-panel p-4">
-          <h3 className="font-display text-2xl font-bold uppercase">Precargados</h3>
-          <div className="mt-3 grid gap-2.5">
-            {PRELOADED_ADDONS.map((preset) => (
-              <div key={preset.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas p-3">
-                <div className="min-w-0">
-                  <p className="font-bold">{preset.name}</p>
-                  <p className="truncate text-xs text-muted">{preset.manifestUrl}</p>
-                </div>
-                <button type="button" className={action} onClick={async () => {
-                  try { const addon = await installByUrl(preset.manifestUrl, preset.configureUrl); setFeedback(`${addon.name} conectada.`) }
-                  catch { setFeedback(`No se pudo conectar ${preset.name}.`) }
-                }}>Instalar</button>
-              </div>
-            ))}
-          </div>
-        </section>
         <form onSubmit={install} className="rounded-2xl border border-line bg-panel p-4">
           <h3 className="font-display text-2xl font-bold uppercase">Instalar manifiesto</h3>
           <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} className={`${playerField} mt-3`} placeholder="https://servidor.com/manifest.json" />
@@ -812,7 +779,6 @@ export default function App() {
   const search = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const addonDialog = useRef<HTMLDialogElement>(null)
-  const autoTriedRef = useRef(false)
 
   useEffect(() => { writeStorage(STORAGE_KEYS.savedStremio, savedStremio) }, [savedStremio])
   useEffect(() => { writeStorage(STORAGE_KEYS.history, history) }, [history])
@@ -835,23 +801,6 @@ export default function App() {
     setDismissedDefaults((prev) => prev.filter((u) => u !== addon.url))
     return addon
   }
-
-  useEffect(() => {
-    if (autoTriedRef.current) return
-    autoTriedRef.current = true
-    const missing = PRELOADED_ADDONS.filter((preset) => !addons.some((a) => a.url === preset.manifestUrl) && !dismissedDefaults.includes(preset.manifestUrl))
-    if (!missing.length) return
-    void Promise.allSettled(missing.map(async (preset) => parseAddon(await fetchJson<unknown>(preset.manifestUrl, proxy), preset.manifestUrl, preset.configureUrl))).then((results) => {
-      const loaded = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-      if (loaded.length) {
-        setAddons((prev) => {
-          const map = new Map(prev.map((a) => [a.url, a]))
-          loaded.forEach((a) => { if (!map.has(a.url)) map.set(a.url, a) })
-          return [...map.values()]
-        })
-      }
-    })
-  }, [addons, dismissedDefaults, proxy])
 
   const activeStremioAddons = useMemo(() => addons.filter((a): a is StremioAddon => a.format === 'stremio' && a.enabled), [addons])
 
