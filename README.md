@@ -1,27 +1,19 @@
-﻿# my-anime-website
 # WazaAnime
 
-Aplicación web y móvil (Android vía Capacitor) para explorar y reproducir anime utilizando extensiones compatibles con Stremio, con diseño oscuro, acento naranja (`#ff6935`) y navegación adaptada a Material 3.
+Aplicación web para explorar y reproducir anime utilizando extensiones compatibles con Stremio, con diseño oscuro, acento naranja (`#ff6935`) y despliegue continuo en Cloudflare Pages.
 
 ## Características principales
 
-* **Sistema de extensiones (Stremio):** Soporte para manifiestos `manifest.json` y carga de las extensiones por defecto (`anime-kitsu.strem.fun`, `anime-layom-test.tech` y `animes-addon.vercel.app`).
-* **Catálogo y búsqueda:** Exploración por pestañas (**Inicio**, **Explorar**, **Mi lista**) y gestor de **Extensiones** con contador de addons activos.
-* **Reproducción y proxy:** Priorización automática de fuentes MP4 con fallback a HLS (`.m3u8`) y embeds, además de opción de proxy para evitar bloqueos de CORS.
-* **Historial y progreso local:** Guardado automático del tiempo de reproducción y estado de episodios en almacenamiento local para retomar donde quedaste.
-* **Interfaz móvil Material 3:** Tema oscuro monocromo con acentos `#ff6935`, barra de navegación inferior y animaciones táctiles tipo *ripple*.
+* **Sistema de extensiones (Stremio):** Lectura de manifiestos `manifest.json` y carga de las extensiones por defecto (`anime-kitsu.strem.fun`, `anime-layom-test.tech` y `animes-addon.vercel.app`).
+* **Catálogo y búsqueda:** Navegación por secciones (**Inicio**, **Explorar**, **Mi lista**) y panel de **Extensiones** con contador de addons activos.
+* **Reproducción y proxy:** Priorización automática de fuentes MP4 con fallback a HLS (`.m3u8`) y embeds, además de soporte de proxy para sortear restricciones de CORS.
+* **Historial y progreso local:** Guardado automático del tiempo de reproducción y estado de episodios en almacenamiento local para continuar donde dejaste.
+* **Estética oscura:** Interfaz monocroma con acentos `#ff6935` pensada para escritorio y móvil.
 
 ## Stack tecnológico
 
 * **Frontend:** React + Vite + TypeScript
-* **Empaquetado Android:** Capacitor (`@capacitor/core`, `@capacitor/android`)
-* **Hosting web:** Cloudflare Pages
-* **Compilación APK:** GitHub Actions (sin necesidad de Android Studio local)
-
-## Estructura y despliegue
-
-* **Web:** Conectada a Cloudflare Pages con build de Vite apuntando a `dist`.
-* **Android (APK):** El workflow `.github/workflows/android-apk.yml` genera el artefacto `app-debug.apk` automáticamente desde la rama `main`.
+* **Hosting y despliegue:** Cloudflare Pages (build desde `dist`)
 
 ## Desarrollo local
 
