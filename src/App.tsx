@@ -949,17 +949,17 @@ function WazaPlayer({
 
         {started && !isEmbed && (
           <div className={`absolute inset-0 z-10 flex flex-col justify-between transition-opacity duration-200 ${showHud || isPaused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-            <div className="bg-linear-to-b from-black/80 via-black/40 to-transparent px-4 pt-3 pb-6">
-              <p className="truncate text-sm font-bold text-white drop-shadow">{current.title}</p>
-              <p className="truncate text-xs text-white/75">{episodeDisplayLabel(activeStremioEp!, chapter)} · {displayEpTitle}</p>
+            <div className="bg-linear-to-b from-black/85 via-black/40 to-transparent px-2.5 pt-2 pb-4 sm:px-4 sm:pt-3">
+              <p className="truncate text-[11px] font-bold text-white sm:text-sm">{current.title}</p>
+              <p className="hidden truncate text-xs text-white/75 sm:block">{episodeDisplayLabel(activeStremioEp!, chapter)} · {displayEpTitle}</p>
             </div>
 
-            <div className="flex items-center justify-center gap-6 sm:gap-10">
+            <div className="flex items-center justify-center gap-3 sm:gap-10">
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); seekTo(liveTime - 10) }}
                 aria-label="Retroceder 10 segundos"
-                className="grid size-12 place-items-center rounded-full bg-black/55 text-xs font-extrabold text-white backdrop-blur-sm transition hover:bg-black/80"
+                className="grid size-9 shrink-0 place-items-center rounded-full bg-black/65 text-[10px] font-extrabold text-white sm:size-12 sm:text-xs"
               >
                 -10s
               </button>
@@ -967,23 +967,23 @@ function WazaPlayer({
                 type="button"
                 onClick={(e) => { e.stopPropagation(); togglePlay() }}
                 aria-label={isPaused ? 'Reproducir' : 'Pausar'}
-                className="grid size-16 place-items-center rounded-full bg-black/65 text-white backdrop-blur-sm transition hover:scale-105 hover:bg-accent hover:text-[#190b04]"
+                className="grid size-12 shrink-0 place-items-center rounded-full bg-black/75 text-white hover:bg-accent hover:text-[#190b04] sm:size-16"
               >
-                {isPaused ? <Icon name="play" size={30} /> : (
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+                {isPaused ? <Icon name="play" size={24} /> : (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
                 )}
               </button>
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); seekTo(liveTime + 10) }}
                 aria-label="Adelantar 10 segundos"
-                className="grid size-12 place-items-center rounded-full bg-black/55 text-xs font-extrabold text-white backdrop-blur-sm transition hover:bg-black/80"
+                className="grid size-9 shrink-0 place-items-center rounded-full bg-black/65 text-[10px] font-extrabold text-white sm:size-12 sm:text-xs"
               >
                 +10s
               </button>
             </div>
 
-            <div className="bg-linear-to-t from-black/90 via-black/60 to-transparent px-3 pt-6 pb-2.5 sm:px-4">
+            <div className="bg-linear-to-t from-black/95 via-black/75 to-transparent px-2 pt-4 pb-1.5 sm:px-4 sm:pb-3">
               <input
                 type="range"
                 aria-label="Progreso del episodio"
@@ -995,16 +995,13 @@ function WazaPlayer({
                 onChange={(e) => seekTo(Number(e.target.value))}
                 className="h-1.5 w-full cursor-pointer accent-accent"
               />
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-white">
-                <div className="flex items-center gap-3">
-                  <span className="font-mono">{formatTime(liveTime) || '0:00'}</span>
-                  <span className="font-mono text-white/60">-{formatTime(remaining) || '0:00'}</span>
-                </div>
-                <div className="flex items-center gap-2">
+              <div className="mt-1 flex items-center justify-between gap-1 text-[10px] font-semibold text-white sm:text-xs">
+                <span className="shrink-0 font-mono">{formatTime(liveTime) || '0:00'}/{formatTime(liveDuration) || '--:--'}</span>
+                <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setMuted((m) => !m); revealHud() }}
-                    className="rounded px-2 py-1 text-white/90 hover:bg-white/15"
+                    className="rounded px-1.5 py-0.5 text-white/90 hover:bg-white/15 sm:px-2 sm:py-1"
                   >
                     {muted ? 'Mute' : 'Audio'}
                   </button>
@@ -1017,29 +1014,21 @@ function WazaPlayer({
                       setPlaybackRate(r)
                       if (video.current) video.current.playbackRate = r
                     }}
-                    className="rounded bg-black/60 px-1.5 py-1 text-white"
+                    className="rounded bg-black/75 px-1 py-0.5 text-white sm:px-1.5 sm:py-1"
                   >
                     <option value={1}>1x</option>
                     <option value={1.25}>1.25x</option>
                     <option value={1.5}>1.5x</option>
                     <option value={2}>2x</option>
                   </select>
-                  {chapter < count - 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); move(chapter + 1) }}
-                      className="hidden rounded px-2 py-1 text-white/90 hover:bg-white/15 sm:inline"
-                    >
-                      Siguiente Ep.
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleFullscreen() }}
                     aria-label="Pantalla completa"
-                    className="rounded px-2 py-1 text-white hover:bg-white/15"
+                    className="flex shrink-0 items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 font-bold text-white hover:bg-accent hover:text-[#190b04] sm:px-2 sm:py-1"
                   >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></svg>
+                    <span className="hidden sm:inline">Full</span>
                   </button>
                 </div>
               </div>
