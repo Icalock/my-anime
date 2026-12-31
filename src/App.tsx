@@ -565,7 +565,6 @@ function WazaPlayer({
   const [liveTime, setLiveTime] = useState(initialProgress?.currentTime ?? 0)
   const [liveDuration, setLiveDuration] = useState(initialProgress?.duration ?? 0)
   const [isPaused, setIsPaused] = useState(true)
-  const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
   const [playbackRate, setPlaybackRate] = useState(1)
   const [showHud, setShowHud] = useState(true)
@@ -690,9 +689,7 @@ function WazaPlayer({
         ? el.currentTime
         : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.currentTime : 0)
 
-    if (overrideTime === undefined && saved && saved.episodeIndex === idx && saved.currentTime > 10 && rawTime < 1) {
-      return
-    }
+    if (overrideTime === undefined && saved && saved.episodeIndex === idx && saved.currentTime > 10 && rawTime < 1) return
 
     const duration = el && Number.isFinite(el.duration)
       ? el.duration
@@ -741,7 +738,7 @@ function WazaPlayer({
     if (hideHudTimer.current) window.clearTimeout(hideHudTimer.current)
     hideHudTimer.current = window.setTimeout(() => {
       if (video.current && !video.current.paused) setShowHud(false)
-    }, 2800)
+    }, 3000)
   }, [])
 
   useEffect(() => {
@@ -762,7 +759,7 @@ function WazaPlayer({
     let disposed = false
     let hls: import('hls.js').default | null = null
 
-    element.volume = muted ? 0 : volume
+    element.muted = muted
     element.playbackRate = playbackRate
 
     const failed = () => {
@@ -786,10 +783,7 @@ function WazaPlayer({
       if (Number.isFinite(element.duration)) setLiveDuration(element.duration)
       emitProgress(false)
     }
-    const onSeeked = () => {
-      setLiveTime(element.currentTime)
-      emitProgress(true)
-    }
+    const onSeeked = () => { setLiveTime(element.currentTime); emitProgress(true) }
     const onPlay = () => { setIsPaused(false); revealHud() }
     const onPause = () => { setIsPaused(true); setShowHud(true); emitProgress(true) }
     const onEnded = () => {
@@ -797,6 +791,12 @@ function WazaPlayer({
       setShowHud(true)
       emitProgress(true, chapterRef.current, activeStremioEp, 0)
       if (chapterRef.current + 1 < count) move(chapterRef.current + 1)
+    }
+    const onWebkitEndFullscreen = () => {
+      setLiveTime(element.currentTime)
+      setIsPaused(element.paused)
+      setShowHud(true)
+      emitProgress(true)
     }
 
     element.addEventListener('error', failed)
@@ -807,6 +807,7 @@ function WazaPlayer({
     element.addEventListener('play', onPlay)
     element.addEventListener('pause', onPause)
     element.addEventListener('ended', onEnded)
+    element.addEventListener('webkitendfullscreen', onWebkitEndFullscreen)
 
     if (!effectiveIsHls) { element.src = effectiveUrl; element.load() }
     else {
@@ -835,12 +836,13 @@ function WazaPlayer({
       element.removeEventListener('play', onPlay)
       element.removeEventListener('pause', onPause)
       element.removeEventListener('ended', onEnded)
+      element.removeEventListener('webkitendfullscreen', onWebkitEndFullscreen)
       hls?.destroy()
       engine.current = null
       element.removeAttribute('src')
       element.load()
     }
-  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress, applySavedTimestamp, activeStremioEp, count, move, revealHud, muted, volume, playbackRate])
+  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress, applySavedTimestamp, activeStremioEp, count, move, revealHud, muted, playbackRate])
 
   function togglePlay() {
     const el = video.current
@@ -861,25 +863,41 @@ function WazaPlayer({
   }
 
   function toggleFullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
-    else void containerRef.current?.requestFullscreen?.().catch(() => {})
+    const el = video.current as (HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void
+      webkitDisplayingFullscreen?: boolean
+    }) | null
+    const container = containerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void>
+    }) | null
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void>
+      webkitFullscreenElement?: Element
+    }
+
+    if (el?.webkitEnterFullscreen) {
+      try {
+        if (el.webkitDisplayingFullscreen) return
+        el.webkitEnterFullscreen()
+        return
+      } catch {
+        // Fallback to standard fullscreen APIs.
+      }
+    }
+
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => {})
+      else if (doc.webkitExitFullscreen) void doc.webkitExitFullscreen().catch(() => {})
+      return
+    }
+
+    if (container?.requestFullscreen) {
+      void container.requestFullscreen().catch(() => {})
+    } else if (container?.webkitRequestFullscreen) {
+      void container.webkitRequestFullscreen().catch(() => {})
+    }
     revealHud()
   }
-
-  useEffect(() => {
-    if (!started || isEmbed) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      if (target && target.closest('input, select, textarea, [contenteditable]')) return
-      if (e.code === 'Space' || e.key.toLowerCase() === 'k') { e.preventDefault(); togglePlay() }
-      else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') { e.preventDefault(); seekTo((video.current?.currentTime ?? liveTime) + 10) }
-      else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') { e.preventDefault(); seekTo((video.current?.currentTime ?? liveTime) - 10) }
-      else if (e.key.toLowerCase() === 'm') { setMuted((m) => !m); revealHud() }
-      else if (e.key.toLowerCase() === 'f') { toggleFullscreen() }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [started, isEmbed, liveTime, revealHud])
 
   function preparePlayback() {
     seekDoneRef.current = false
@@ -898,15 +916,15 @@ function WazaPlayer({
   }
 
   const canResume = Boolean(initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && selected && !isEmbed)
-  const progressPct = liveDuration > 0 ? Math.min(100, Math.max(0, (liveTime / liveDuration) * 100)) : 0
+  const remaining = liveDuration > liveTime ? liveDuration - liveTime : 0
 
   return <section className="mt-5 grid gap-4 min-[850px]:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]">
     <div
       ref={containerRef}
       onMouseMove={revealHud}
-      className="min-w-0 overflow-hidden rounded-2xl border border-line bg-panel"
+      className="min-w-0 overflow-hidden rounded-2xl border border-line bg-black"
     >
-      <div className="relative isolate aspect-video overflow-hidden bg-[#08090b]">
+      <div className="relative isolate aspect-video overflow-hidden bg-black">
         {started && isEmbed ? (
           <iframe src={rawUrl} title={current.title} className="absolute inset-0 size-full border-0" allowFullScreen />
         ) : (
@@ -916,8 +934,7 @@ function WazaPlayer({
             playsInline
             preload="metadata"
             crossOrigin={subtitles ? 'anonymous' : undefined}
-            onClick={togglePlay}
-            onDoubleClick={toggleFullscreen}
+            onClick={() => setShowHud((v) => !v)}
             className={`absolute inset-0 size-full cursor-pointer object-contain ${started ? '' : 'invisible'}`}
           >
             {subtitles && <track kind="subtitles" label="Subtítulos" srcLang="es" src={subtitles} default />}
@@ -925,76 +942,107 @@ function WazaPlayer({
         )}
 
         {resumeToast && started && (
-          <div className="pointer-events-none absolute top-3 left-3 rounded-lg border border-accent/40 bg-[#0b0c10]/90 px-3 py-1.5 text-xs font-bold text-accent">
+          <div className="pointer-events-none absolute top-3 right-3 z-20 rounded-md bg-black/80 px-2.5 py-1 text-xs font-bold text-accent">
             {resumeToast}
           </div>
         )}
 
         {started && !isEmbed && (
-          <div className={`absolute inset-x-0 bottom-0 bg-linear-to-t from-black/95 via-black/70 to-transparent px-3 pt-10 pb-3 transition-opacity duration-200 ${showHud || isPaused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-            <input
-              type="range"
-              aria-label="Progreso del episodio"
-              min={0}
-              max={liveDuration || 100}
-              step={0.5}
-              value={liveTime}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              className="h-1.5 w-full cursor-pointer accent-accent"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-white">
-              <div className="flex items-center gap-1.5">
-                <button type="button" onClick={togglePlay} className="rounded-md bg-accent px-2.5 py-1 font-extrabold text-[#190b04]">
-                  {isPaused ? 'Play' : 'Pausa'}
-                </button>
-                <button type="button" onClick={() => seekTo(liveTime - 10)} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">-10s</button>
-                <button type="button" onClick={() => seekTo(liveTime + 10)} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">+10s</button>
-                <span className="ml-1 font-mono text-white/90">
-                  {formatTime(liveTime) || '0:00'} / {formatTime(liveDuration) || '--:--'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setMuted((m) => !m)} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">
-                  {muted || volume === 0 ? 'Mute' : `${Math.round(volume * 100)}%`}
-                </button>
-                <input
-                  type="range"
-                  aria-label="Volumen"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    setVolume(v)
-                    setMuted(v === 0)
-                    if (video.current) video.current.volume = v
-                  }}
-                  className="hidden h-1 w-16 cursor-pointer accent-accent sm:block"
-                />
-                <select
-                  aria-label="Velocidad"
-                  value={playbackRate}
-                  onChange={(e) => {
-                    const r = Number(e.target.value)
-                    setPlaybackRate(r)
-                    if (video.current) video.current.playbackRate = r
-                  }}
-                  className="rounded-md border border-white/20 bg-black/70 px-1.5 py-1 font-bold text-white"
-                >
-                  <option value={1}>1x</option>
-                  <option value={1.25}>1.25x</option>
-                  <option value={1.5}>1.5x</option>
-                  <option value={2}>2x</option>
-                </select>
-                <button type="button" onClick={toggleFullscreen} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">
-                  Full
-                </button>
-              </div>
+          <div className={`absolute inset-0 z-10 flex flex-col justify-between transition-opacity duration-200 ${showHud || isPaused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+            <div className="bg-linear-to-b from-black/80 via-black/40 to-transparent px-4 pt-3 pb-6">
+              <p className="truncate text-sm font-bold text-white drop-shadow">{current.title}</p>
+              <p className="truncate text-xs text-white/75">{episodeDisplayLabel(activeStremioEp!, chapter)} · {displayEpTitle}</p>
             </div>
-            <div className="mt-1 flex items-center justify-between text-[11px] text-white/60">
-              <span>{displayEpTitle}</span>
-              <span className="font-bold text-accent">{Math.round(progressPct)}% guardado</span>
+
+            <div className="flex items-center justify-center gap-6 sm:gap-10">
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); seekTo(liveTime - 10) }}
+                aria-label="Retroceder 10 segundos"
+                className="grid size-12 place-items-center rounded-full bg-black/55 text-xs font-extrabold text-white backdrop-blur-sm transition hover:bg-black/80"
+              >
+                -10s
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); togglePlay() }}
+                aria-label={isPaused ? 'Reproducir' : 'Pausar'}
+                className="grid size-16 place-items-center rounded-full bg-black/65 text-white backdrop-blur-sm transition hover:scale-105 hover:bg-accent hover:text-[#190b04]"
+              >
+                {isPaused ? <Icon name="play" size={30} /> : (
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); seekTo(liveTime + 10) }}
+                aria-label="Adelantar 10 segundos"
+                className="grid size-12 place-items-center rounded-full bg-black/55 text-xs font-extrabold text-white backdrop-blur-sm transition hover:bg-black/80"
+              >
+                +10s
+              </button>
+            </div>
+
+            <div className="bg-linear-to-t from-black/90 via-black/60 to-transparent px-3 pt-6 pb-2.5 sm:px-4">
+              <input
+                type="range"
+                aria-label="Progreso del episodio"
+                min={0}
+                max={liveDuration || 100}
+                step={0.5}
+                value={liveTime}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                className="h-1.5 w-full cursor-pointer accent-accent"
+              />
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-white">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono">{formatTime(liveTime) || '0:00'}</span>
+                  <span className="font-mono text-white/60">-{formatTime(remaining) || '0:00'}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setMuted((m) => !m); revealHud() }}
+                    className="rounded px-2 py-1 text-white/90 hover:bg-white/15"
+                  >
+                    {muted ? 'Mute' : 'Audio'}
+                  </button>
+                  <select
+                    aria-label="Velocidad"
+                    value={playbackRate}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      const r = Number(e.target.value)
+                      setPlaybackRate(r)
+                      if (video.current) video.current.playbackRate = r
+                    }}
+                    className="rounded bg-black/60 px-1.5 py-1 text-white"
+                  >
+                    <option value={1}>1x</option>
+                    <option value={1.25}>1.25x</option>
+                    <option value={1.5}>1.5x</option>
+                    <option value={2}>2x</option>
+                  </select>
+                  {chapter < count - 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); move(chapter + 1) }}
+                      className="hidden rounded px-2 py-1 text-white/90 hover:bg-white/15 sm:inline"
+                    >
+                      Siguiente Ep.
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); toggleFullscreen() }}
+                    aria-label="Pantalla completa"
+                    className="rounded px-2 py-1 text-white hover:bg-white/15"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></svg>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1026,7 +1074,7 @@ function WazaPlayer({
           <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-xs font-bold text-ink"><Icon name="external" size={14} />Abrir directo</a>
         </div>}
       </div>}
-      <nav className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-t border-line p-3">
+      <nav className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-t border-line bg-panel p-3">
         <button type="button" disabled={chapter === 0} onClick={() => move(chapter - 1)} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 text-sm font-bold whitespace-nowrap disabled:text-muted"><Icon name="left" size={17} />Anterior</button>
         <div className="min-w-0 text-center">
           <p className="truncate text-sm font-bold">{displayEpTitle}</p>
