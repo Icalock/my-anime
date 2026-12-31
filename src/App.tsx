@@ -421,23 +421,68 @@ function isMp4StreamOption(item: PlayableStreamOption): boolean {
   return hasMp4Keyword && !isExplicitlyOtherContainer
 }
 
+function isLatinoStreamOption(item: PlayableStreamOption): boolean {
+  const t = normalize(item.rawLabel)
+  return (
+    t.includes('latino') ||
+    t.includes('mx dub') ||
+    t.includes('mx latino') ||
+    t.includes('espanol lat') ||
+    /\bdub\b/.test(t)
+  )
+}
+
+function scoreStreamCandidate(item: PlayableStreamOption): number {
+  let score = 0
+  if (isMp4StreamOption(item)) score += 100
+  if (item.source.kind === 'video') score += 40
+  else if (item.source.kind === 'hls') score += 20
+  if (!item.hasProxyHeaders) score += 10
+  if (item.subtitle) score += 5
+  return score
+}
+
 function buildPrioritizedStreams(items: PlayableStreamOption[]): PlayableStreamOption[] {
   const safe = items.filter((item) => !isBlockedStream(item.rawLabel) && !isBlockedStream(item.source.url))
-  const mp4Ranked = safe.filter(isMp4StreamOption).map((item, idx) => {
-    const t = normalize(item.rawLabel)
-    const isLatino = t.includes('latino') || t.includes('mx dub') || t.includes('mx latino') || /\bdub\b/.test(t)
-    const tag = isLatino ? 'Español Latino' : 'Sub / Original'
-    return {
-      ...item,
-      source: { ...item.source, kind: 'video' as const },
-      label: `MP4 ${tag} · ${item.label}`.slice(0, 64),
-      id: item.id || `mp4-${idx}`,
-    }
-  })
+  if (!safe.length) return []
 
-  const mp4Urls = new Set(mp4Ranked.map((m) => m.source.url))
-  const fallbacks = safe.filter((item) => !mp4Urls.has(item.source.url))
-  return [...mp4Ranked, ...fallbacks]
+  const latinoCandidates = safe
+    .filter(isLatinoStreamOption)
+    .sort((a, b) => scoreStreamCandidate(b) - scoreStreamCandidate(a))
+
+  const jpCandidates = safe
+    .filter((item) => !isLatinoStreamOption(item))
+    .sort((a, b) => scoreStreamCandidate(b) - scoreStreamCandidate(a))
+
+  const result: PlayableStreamOption[] = []
+
+  const bestJp = jpCandidates[0] ?? safe.find((item) => item.source.kind !== 'embed') ?? safe[0]
+  if (bestJp) {
+    result.push({
+      ...bestJp,
+      id: 'mp4-jp',
+      label: 'MP4 Japonés',
+      source: {
+        ...bestJp.source,
+        kind: isMp4StreamOption(bestJp) ? 'video' : bestJp.source.kind,
+      },
+    })
+  }
+
+  const bestLatino = latinoCandidates.find((item) => item.source.url !== bestJp?.source.url)
+  if (bestLatino) {
+    result.push({
+      ...bestLatino,
+      id: 'mp4-latino',
+      label: 'MP4 Latino',
+      source: {
+        ...bestLatino.source,
+        kind: isMp4StreamOption(bestLatino) ? 'video' : bestLatino.source.kind,
+      },
+    })
+  }
+
+  return result
 }
 
 function pickBestVtt(subtitles: StremioSubtitle[] | undefined) {
@@ -929,7 +974,6 @@ function WazaPlayer({
   }
 
   const canResume = Boolean(initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && selected && !isEmbed)
-  const remaining = liveDuration > liveTime ? liveDuration - liveTime : 0
   const hudVisible = showHud || isPaused
 
   return <section className="mt-5 grid gap-4 min-[850px]:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]">
