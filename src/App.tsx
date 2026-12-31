@@ -533,7 +533,7 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
 
 type StremioPlayback = { title: string; image: string; type: string; itemId: string; episodes: StremioVideo[]; initial: number; addons: StremioAddon[]; proxy: string }
 
-function NativeWebPlayer({
+function WazaPlayer({
   stremio,
   initialProgress,
   onProgress,
@@ -561,16 +561,22 @@ function NativeWebPlayer({
   const [stremioStreams, setStremioStreams] = useState<PlayableStreamOption[]>([])
   const [streamsLoading, setStreamsLoading] = useState(false)
   const [translatedEpTitle, setTranslatedEpTitle] = useState('')
+
   const [liveTime, setLiveTime] = useState(initialProgress?.currentTime ?? 0)
   const [liveDuration, setLiveDuration] = useState(initialProgress?.duration ?? 0)
   const [isPaused, setIsPaused] = useState(true)
+  const [volume, setVolume] = useState(1)
+  const [muted, setMuted] = useState(false)
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [showHud, setShowHud] = useState(true)
   const [resumeToast, setResumeToast] = useState('')
 
   const containerRef = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const engine = useRef<import('hls.js').default | null>(null)
+  const hideHudTimer = useRef<number | null>(null)
   const lastSavedAtRef = useRef(0)
-  const resumeAppliedRef = useRef(false)
+  const seekDoneRef = useRef(false)
   const onProgressRef = useRef(onProgress)
   const initialProgressRef = useRef(initialProgress)
   const chapterRef = useRef(chapter)
@@ -582,6 +588,9 @@ function NativeWebPlayer({
 
   const activeStremioEp = stremio.episodes[chapter]
   const rawEpTitle = activeStremioEp?.title || activeStremioEp?.name || ''
+  const current = { title: stremio.title, image: activeStremioEp?.thumbnail || stremio.image }
+  const displayEpTitle = translatedEpTitle || current.title
+  const count = stremio.episodes.length
 
   useEffect(() => {
     const controller = new AbortController()
@@ -593,10 +602,6 @@ function NativeWebPlayer({
     }
     return () => controller.abort()
   }, [rawEpTitle])
-
-  const current = { title: stremio.title, image: activeStremioEp?.thumbnail || stremio.image }
-  const displayEpTitle = translatedEpTitle || current.title
-  const count = stremio.episodes.length
 
   const addonKey = useMemo(
     () => stremio.addons.filter((a) => a.enabled).map((a) => `${a.url}|${a.enabled}`).join(';'),
@@ -679,11 +684,16 @@ function NativeWebPlayer({
     if (!ep) return
     const el = video.current
     const saved = initialProgressRef.current
-    const currentTime = overrideTime !== undefined
+    const rawTime = overrideTime !== undefined
       ? overrideTime
       : el
         ? el.currentTime
         : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.currentTime : 0)
+
+    if (overrideTime === undefined && saved && saved.episodeIndex === idx && saved.currentTime > 10 && rawTime < 1) {
+      return
+    }
+
     const duration = el && Number.isFinite(el.duration)
       ? el.duration
       : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.duration : 0)
@@ -694,7 +704,7 @@ function NativeWebPlayer({
       episodeIndex: idx,
       episodeId: ep.id,
       episodeLabel: episodeDisplayLabel(ep, idx),
-      currentTime,
+      currentTime: rawTime,
       duration,
       sourceId: sourceIdRef.current || undefined,
       updatedAt: now,
@@ -704,18 +714,34 @@ function NativeWebPlayer({
   const applySavedTimestamp = useCallback((element: HTMLVideoElement) => {
     const saved = initialProgressRef.current
     const idx = chapterRef.current
-    if (resumeAppliedRef.current || !saved || saved.episodeIndex !== idx || saved.currentTime <= 2) return
-    const nearEnd = Number.isFinite(element.duration) && element.duration > 0 && saved.currentTime >= element.duration - 5
-    if (nearEnd) return
-    resumeAppliedRef.current = true
+    if (seekDoneRef.current || !saved || saved.episodeIndex !== idx || saved.currentTime <= 2) return
+    if (Number.isFinite(element.duration) && element.duration > 0 && saved.currentTime >= element.duration - 5) return
     try {
       element.currentTime = saved.currentTime
+      seekDoneRef.current = true
       setLiveTime(saved.currentTime)
       setResumeToast(`Continuaste en ${formatTime(saved.currentTime)}`)
       window.setTimeout(() => setResumeToast(''), 3000)
     } catch {
-      resumeAppliedRef.current = false
+      seekDoneRef.current = false
     }
+  }, [])
+
+  const move = useCallback((nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= count || nextIndex === chapter) return
+    emitProgress(true)
+    seekDoneRef.current = false
+    setStarted(false); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(false); setLevels([]); setQuality(-1)
+    setChapter(nextIndex); setSourceId(''); setNotice(''); setLiveTime(0); setLiveDuration(0)
+    emitProgress(true, nextIndex, stremio.episodes[nextIndex], 0)
+  }, [chapter, count, emitProgress, stremio.episodes])
+
+  const revealHud = useCallback(() => {
+    setShowHud(true)
+    if (hideHudTimer.current) window.clearTimeout(hideHudTimer.current)
+    hideHudTimer.current = window.setTimeout(() => {
+      if (video.current && !video.current.paused) setShowHud(false)
+    }, 2800)
   }, [])
 
   useEffect(() => {
@@ -729,21 +755,15 @@ function NativeWebPlayer({
     }
   }, [emitProgress])
 
-  const move = useCallback((nextIndex: number) => {
-    if (nextIndex < 0 || nextIndex >= count || nextIndex === chapter) return
-    emitProgress(true)
-    setStarted(false); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(false); setLevels([]); setQuality(-1)
-    setChapter(nextIndex); setSourceId(''); setNotice(''); setLiveTime(0); setLiveDuration(0)
-    emitProgress(true, nextIndex, stremio.episodes[nextIndex], 0)
-  }, [chapter, count, emitProgress, stremio.episodes])
-
   useEffect(() => {
     if (!started || !effectiveUrl || isEmbed) return
     const element = video.current
     if (!element) return
     let disposed = false
     let hls: import('hls.js').default | null = null
-    resumeAppliedRef.current = false
+
+    element.volume = muted ? 0 : volume
+    element.playbackRate = playbackRate
 
     const failed = () => {
       if (disposed) return
@@ -758,7 +778,6 @@ function NativeWebPlayer({
       setError('')
       if (Number.isFinite(element.duration)) setLiveDuration(element.duration)
       applySavedTimestamp(element)
-      emitProgress(true)
       void element.play().catch(() => { /* ignore */ })
     }
     const onCanPlay = () => applySavedTimestamp(element)
@@ -771,17 +790,13 @@ function NativeWebPlayer({
       setLiveTime(element.currentTime)
       emitProgress(true)
     }
-    const onPlay = () => setIsPaused(false)
-    const onPause = () => {
-      setIsPaused(true)
-      emitProgress(true)
-    }
+    const onPlay = () => { setIsPaused(false); revealHud() }
+    const onPause = () => { setIsPaused(true); setShowHud(true); emitProgress(true) }
     const onEnded = () => {
       setIsPaused(true)
+      setShowHud(true)
       emitProgress(true, chapterRef.current, activeStremioEp, 0)
-      if (chapterRef.current + 1 < count) {
-        move(chapterRef.current + 1)
-      }
+      if (chapterRef.current + 1 < count) move(chapterRef.current + 1)
     }
 
     element.addEventListener('error', failed)
@@ -825,47 +840,51 @@ function NativeWebPlayer({
       element.removeAttribute('src')
       element.load()
     }
-  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress, applySavedTimestamp, activeStremioEp, count, move])
+  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress, applySavedTimestamp, activeStremioEp, count, move, revealHud, muted, volume, playbackRate])
+
+  function togglePlay() {
+    const el = video.current
+    if (!el) return
+    if (el.paused) void el.play().catch(() => {})
+    else el.pause()
+    revealHud()
+  }
+
+  function seekTo(sec: number) {
+    const el = video.current
+    if (!el || !Number.isFinite(sec)) return
+    const clamped = Math.max(0, Math.min(el.duration || liveDuration || Infinity, sec))
+    el.currentTime = clamped
+    setLiveTime(clamped)
+    emitProgress(true)
+    revealHud()
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    else void containerRef.current?.requestFullscreen?.().catch(() => {})
+    revealHud()
+  }
 
   useEffect(() => {
     if (!started || isEmbed) return
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target && target.closest('input, select, textarea, [contenteditable]')) return
-      const el = video.current
-      if (!el) return
-      if (e.code === 'Space' || e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        if (el.paused) void el.play().catch(() => {})
-        else el.pause()
-      } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') {
-        e.preventDefault()
-        el.currentTime = Math.min(el.duration || Infinity, el.currentTime + 10)
-      } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') {
-        e.preventDefault()
-        el.currentTime = Math.max(0, el.currentTime - 10)
-      } else if (e.key.toLowerCase() === 'm') {
-        el.muted = !el.muted
-      } else if (e.key.toLowerCase() === 'f') {
-        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
-        else void containerRef.current?.requestFullscreen?.().catch(() => {})
-      }
+      if (e.code === 'Space' || e.key.toLowerCase() === 'k') { e.preventDefault(); togglePlay() }
+      else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') { e.preventDefault(); seekTo((video.current?.currentTime ?? liveTime) + 10) }
+      else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') { e.preventDefault(); seekTo((video.current?.currentTime ?? liveTime) - 10) }
+      else if (e.key.toLowerCase() === 'm') { setMuted((m) => !m); revealHud() }
+      else if (e.key.toLowerCase() === 'f') { toggleFullscreen() }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [started, isEmbed])
+  }, [started, isEmbed, liveTime, revealHud])
 
   function preparePlayback() {
+    seekDoneRef.current = false
     setLevels([]); setQuality(-1); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(!isEmbed); setStarted(true)
-    emitProgress(true)
-  }
-
-  function seekBy(deltaSec: number) {
-    const el = video.current
-    if (!el) return
-    el.currentTime = Math.max(0, Math.min(el.duration || Infinity, el.currentTime + deltaSec))
-    setLiveTime(el.currentTime)
-    emitProgress(true)
+    setShowHud(true)
   }
 
   function addExternal(event: FormEvent<HTMLFormElement>) {
@@ -882,20 +901,104 @@ function NativeWebPlayer({
   const progressPct = liveDuration > 0 ? Math.min(100, Math.max(0, (liveTime / liveDuration) * 100)) : 0
 
   return <section className="mt-5 grid gap-4 min-[850px]:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]">
-    <div ref={containerRef} className="min-w-0 overflow-hidden rounded-2xl border border-line bg-panel">
+    <div
+      ref={containerRef}
+      onMouseMove={revealHud}
+      className="min-w-0 overflow-hidden rounded-2xl border border-line bg-panel"
+    >
       <div className="relative isolate aspect-video overflow-hidden bg-[#08090b]">
         {started && isEmbed ? (
           <iframe src={rawUrl} title={current.title} className="absolute inset-0 size-full border-0" allowFullScreen />
         ) : (
-          <video ref={video} key={subtitles} controls={started} playsInline preload="metadata" crossOrigin={subtitles ? 'anonymous' : undefined} className={`absolute inset-0 size-full ${started ? '' : 'invisible'}`}>
+          <video
+            ref={video}
+            key={subtitles}
+            playsInline
+            preload="metadata"
+            crossOrigin={subtitles ? 'anonymous' : undefined}
+            onClick={togglePlay}
+            onDoubleClick={toggleFullscreen}
+            className={`absolute inset-0 size-full cursor-pointer object-contain ${started ? '' : 'invisible'}`}
+          >
             {subtitles && <track kind="subtitles" label="Subtítulos" srcLang="es" src={subtitles} default />}
           </video>
         )}
+
         {resumeToast && started && (
           <div className="pointer-events-none absolute top-3 left-3 rounded-lg border border-accent/40 bg-[#0b0c10]/90 px-3 py-1.5 text-xs font-bold text-accent">
             {resumeToast}
           </div>
         )}
+
+        {started && !isEmbed && (
+          <div className={`absolute inset-x-0 bottom-0 bg-linear-to-t from-black/95 via-black/70 to-transparent px-3 pt-10 pb-3 transition-opacity duration-200 ${showHud || isPaused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+            <input
+              type="range"
+              aria-label="Progreso del episodio"
+              min={0}
+              max={liveDuration || 100}
+              step={0.5}
+              value={liveTime}
+              onChange={(e) => seekTo(Number(e.target.value))}
+              className="h-1.5 w-full cursor-pointer accent-accent"
+            />
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-white">
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={togglePlay} className="rounded-md bg-accent px-2.5 py-1 font-extrabold text-[#190b04]">
+                  {isPaused ? 'Play' : 'Pausa'}
+                </button>
+                <button type="button" onClick={() => seekTo(liveTime - 10)} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">-10s</button>
+                <button type="button" onClick={() => seekTo(liveTime + 10)} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">+10s</button>
+                <span className="ml-1 font-mono text-white/90">
+                  {formatTime(liveTime) || '0:00'} / {formatTime(liveDuration) || '--:--'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setMuted((m) => !m)} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">
+                  {muted || volume === 0 ? 'Mute' : `${Math.round(volume * 100)}%`}
+                </button>
+                <input
+                  type="range"
+                  aria-label="Volumen"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    setVolume(v)
+                    setMuted(v === 0)
+                    if (video.current) video.current.volume = v
+                  }}
+                  className="hidden h-1 w-16 cursor-pointer accent-accent sm:block"
+                />
+                <select
+                  aria-label="Velocidad"
+                  value={playbackRate}
+                  onChange={(e) => {
+                    const r = Number(e.target.value)
+                    setPlaybackRate(r)
+                    if (video.current) video.current.playbackRate = r
+                  }}
+                  className="rounded-md border border-white/20 bg-black/70 px-1.5 py-1 font-bold text-white"
+                >
+                  <option value={1}>1x</option>
+                  <option value={1.25}>1.25x</option>
+                  <option value={1.5}>1.5x</option>
+                  <option value={2}>2x</option>
+                </select>
+                <button type="button" onClick={toggleFullscreen} className="rounded-md border border-white/20 bg-black/50 px-2 py-1 font-bold hover:border-accent">
+                  Full
+                </button>
+              </div>
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[11px] text-white/60">
+              <span>{displayEpTitle}</span>
+              <span className="font-bold text-accent">{Math.round(progressPct)}% guardado</span>
+            </div>
+          </div>
+        )}
+
         {!started && <>
           <Art key={current.image} src={current.image} color="#4a2922" className="absolute inset-0 -z-20 size-full object-cover" />
           <div className="absolute inset-0 -z-10 bg-linear-to-t from-black/80 via-transparent to-black/25" />
@@ -915,22 +1018,6 @@ function NativeWebPlayer({
           </div>
         </>}
       </div>
-
-      {started && !isEmbed && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas/70 px-3 py-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <button type="button" onClick={() => seekBy(-10)} className="rounded-md border border-line bg-panel px-2.5 py-1 font-bold hover:border-accent hover:text-accent">-10s</button>
-            <button type="button" onClick={() => seekBy(10)} className="rounded-md border border-line bg-panel px-2.5 py-1 font-bold hover:border-accent hover:text-accent">+10s</button>
-            <span className="ml-1 font-mono text-muted">
-              {formatTime(liveTime) || '0:00'} / {formatTime(liveDuration) || '--:--'}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-accent">{Math.round(progressPct)}% guardado</span>
-            <span className="hidden text-muted sm:inline">{isPaused ? 'Pausado' : 'Reproduciendo'}</span>
-          </div>
-        </div>
-      )}
 
       {(loading || error) && <div className="border-t border-line px-4 py-3 text-sm text-muted">
         <p>{error || 'Cargando fuente…'}</p>
@@ -1395,7 +1482,7 @@ export default function App() {
           {stremioMetaDesc && <p className="mt-3 text-muted">{stremioMetaDesc}</p>}
           {stremioMetaLoading && <p className="mt-5 text-sm text-muted">Cargando episodios…</p>}
           {!stremioMetaLoading && stremioPlayback && (
-            <NativeWebPlayer
+            <WazaPlayer
               key={`stremio-${stremioKey(details.item)}-${initialChapter}`}
               stremio={stremioPlayback}
               initialProgress={activeProgress}
