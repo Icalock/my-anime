@@ -741,6 +741,19 @@ function WazaPlayer({
     }, 3000)
   }, [])
 
+  const toggleHud = useCallback(() => {
+    setShowHud((visible) => {
+      const next = !visible
+      if (hideHudTimer.current) window.clearTimeout(hideHudTimer.current)
+      if (next) {
+        hideHudTimer.current = window.setTimeout(() => {
+          if (video.current && !video.current.paused) setShowHud(false)
+        }, 3000)
+      }
+      return next
+    })
+  }, [])
+
   useEffect(() => {
     const flushOnLeave = () => emitProgress(true)
     window.addEventListener('pagehide', flushOnLeave)
@@ -917,6 +930,7 @@ function WazaPlayer({
 
   const canResume = Boolean(initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && selected && !isEmbed)
   const remaining = liveDuration > liveTime ? liveDuration - liveTime : 0
+  const hudVisible = showHud || isPaused
 
   return <section className="mt-5 grid gap-4 min-[850px]:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]">
     <div
@@ -934,7 +948,7 @@ function WazaPlayer({
             playsInline
             preload="metadata"
             crossOrigin={subtitles ? 'anonymous' : undefined}
-            onClick={() => setShowHud((v) => !v)}
+            onClick={toggleHud}
             className={`absolute inset-0 size-full cursor-pointer object-contain ${started ? '' : 'invisible'}`}
           >
             {subtitles && <track kind="subtitles" label="Subtítulos" srcLang="es" src={subtitles} default />}
@@ -948,13 +962,16 @@ function WazaPlayer({
         )}
 
         {started && !isEmbed && (
-          <div className={`absolute inset-0 z-10 flex flex-col justify-between transition-opacity duration-200 ${showHud || isPaused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-            <div className="bg-linear-to-b from-black/85 via-black/40 to-transparent px-2.5 pt-2 pb-4 sm:px-4 sm:pt-3">
+          <div
+            onClick={toggleHud}
+            className={`absolute inset-0 z-10 flex flex-col justify-between transition-opacity duration-200 ${hudVisible ? 'opacity-100' : 'opacity-0'}`}
+          >
+            <div className={`bg-linear-to-b from-black/85 via-black/40 to-transparent px-2.5 pt-2 pb-4 sm:px-4 sm:pt-3 ${hudVisible ? '' : 'pointer-events-none'}`}>
               <p className="truncate text-[11px] font-bold text-white sm:text-sm">{current.title}</p>
               <p className="hidden truncate text-xs text-white/75 sm:block">{episodeDisplayLabel(activeStremioEp!, chapter)} · {displayEpTitle}</p>
             </div>
 
-            <div className="flex items-center justify-center gap-3 sm:gap-10">
+            <div className={`flex items-center justify-center gap-3 sm:gap-10 ${hudVisible ? '' : 'pointer-events-none'}`}>
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); seekTo(liveTime - 10) }}
@@ -983,7 +1000,10 @@ function WazaPlayer({
               </button>
             </div>
 
-            <div className="bg-linear-to-t from-black/95 via-black/75 to-transparent px-2 pt-4 pb-1.5 sm:px-4 sm:pb-3">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`bg-linear-to-t from-black/95 via-black/75 to-transparent px-2 pt-4 pb-1.5 sm:px-4 sm:pb-3 ${hudVisible ? '' : 'pointer-events-none'}`}
+            >
               <input
                 type="range"
                 aria-label="Progreso del episodio"
@@ -991,7 +1011,6 @@ function WazaPlayer({
                 max={liveDuration || 100}
                 step={0.5}
                 value={liveTime}
-                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => seekTo(Number(e.target.value))}
                 className="h-1.5 w-full cursor-pointer accent-accent"
               />
@@ -1013,6 +1032,7 @@ function WazaPlayer({
                       const r = Number(e.target.value)
                       setPlaybackRate(r)
                       if (video.current) video.current.playbackRate = r
+                      revealHud()
                     }}
                     className="rounded bg-black/75 px-1 py-0.5 text-white sm:px-1.5 sm:py-1"
                   >
