@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 
 const IPA_DOWNLOAD_URL = '/WazaAnime.ipa'
-const APK_DOWNLOAD_URL = '/wazaanime-v1.0.0-1.apk'
+const APK_DOWNLOAD_URL = '/WazaAnime.apk'
 const PREFERRED_ADDON_NAME = 'Anime Kitsu'
 const BLOCKED_STREAM_HOSTS = ['yourupload', 'your upload', 'uqload']
 
@@ -533,7 +533,7 @@ function AddonPanel({ addons, onChange, proxy, onProxyChange, onDismissDefault, 
 
 type StremioPlayback = { title: string; image: string; type: string; itemId: string; episodes: StremioVideo[]; initial: number; addons: StremioAddon[]; proxy: string }
 
-function VideoPlayer({
+function NativeWebPlayer({
   stremio,
   initialProgress,
   onProgress,
@@ -561,7 +561,12 @@ function VideoPlayer({
   const [stremioStreams, setStremioStreams] = useState<PlayableStreamOption[]>([])
   const [streamsLoading, setStreamsLoading] = useState(false)
   const [translatedEpTitle, setTranslatedEpTitle] = useState('')
+  const [liveTime, setLiveTime] = useState(initialProgress?.currentTime ?? 0)
+  const [liveDuration, setLiveDuration] = useState(initialProgress?.duration ?? 0)
+  const [isPaused, setIsPaused] = useState(true)
+  const [resumeToast, setResumeToast] = useState('')
 
+  const containerRef = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const engine = useRef<import('hls.js').default | null>(null)
   const lastSavedAtRef = useRef(0)
@@ -666,7 +671,7 @@ function VideoPlayer({
   const allowHlsFallback = Boolean(selected && selected.kind === 'video' && !retriedAsHls && !/\.(mp4|webm|ogg|mov)(?:$|\?|#)/i.test(rawUrl))
   const subtitles = track[chapter] ?? activeOption?.subtitle
 
-  const emitProgress = useCallback((force = false, overrideIndex?: number, overrideEp?: StremioVideo) => {
+  const emitProgress = useCallback((force = false, overrideIndex?: number, overrideEp?: StremioVideo, overrideTime?: number) => {
     const cb = onProgressRef.current
     if (!cb) return
     const idx = overrideIndex ?? chapterRef.current
@@ -674,13 +679,63 @@ function VideoPlayer({
     if (!ep) return
     const el = video.current
     const saved = initialProgressRef.current
-    const currentTime = el ? el.currentTime : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.currentTime : 0)
-    const duration = el && Number.isFinite(el.duration) ? el.duration : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.duration : 0)
+    const currentTime = overrideTime !== undefined
+      ? overrideTime
+      : el
+        ? el.currentTime
+        : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.currentTime : 0)
+    const duration = el && Number.isFinite(el.duration)
+      ? el.duration
+      : (overrideIndex !== undefined ? 0 : saved?.episodeIndex === idx ? saved.duration : 0)
     const now = Date.now()
-    if (!force && now - lastSavedAtRef.current < 5000) return
+    if (!force && now - lastSavedAtRef.current < 3000) return
     lastSavedAtRef.current = now
-    cb({ episodeIndex: idx, episodeId: ep.id, episodeLabel: episodeDisplayLabel(ep, idx), currentTime, duration, sourceId: sourceIdRef.current || undefined, updatedAt: now })
+    cb({
+      episodeIndex: idx,
+      episodeId: ep.id,
+      episodeLabel: episodeDisplayLabel(ep, idx),
+      currentTime,
+      duration,
+      sourceId: sourceIdRef.current || undefined,
+      updatedAt: now,
+    })
   }, [stremio.episodes])
+
+  const applySavedTimestamp = useCallback((element: HTMLVideoElement) => {
+    const saved = initialProgressRef.current
+    const idx = chapterRef.current
+    if (resumeAppliedRef.current || !saved || saved.episodeIndex !== idx || saved.currentTime <= 2) return
+    const nearEnd = Number.isFinite(element.duration) && element.duration > 0 && saved.currentTime >= element.duration - 5
+    if (nearEnd) return
+    resumeAppliedRef.current = true
+    try {
+      element.currentTime = saved.currentTime
+      setLiveTime(saved.currentTime)
+      setResumeToast(`Continuaste en ${formatTime(saved.currentTime)}`)
+      window.setTimeout(() => setResumeToast(''), 3000)
+    } catch {
+      resumeAppliedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    const flushOnLeave = () => emitProgress(true)
+    window.addEventListener('pagehide', flushOnLeave)
+    window.addEventListener('beforeunload', flushOnLeave)
+    return () => {
+      flushOnLeave()
+      window.removeEventListener('pagehide', flushOnLeave)
+      window.removeEventListener('beforeunload', flushOnLeave)
+    }
+  }, [emitProgress])
+
+  const move = useCallback((nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= count || nextIndex === chapter) return
+    emitProgress(true)
+    setStarted(false); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(false); setLevels([]); setQuality(-1)
+    setChapter(nextIndex); setSourceId(''); setNotice(''); setLiveTime(0); setLiveDuration(0)
+    emitProgress(true, nextIndex, stremio.episodes[nextIndex], 0)
+  }, [chapter, count, emitProgress, stremio.episodes])
 
   useEffect(() => {
     if (!started || !effectiveUrl || isEmbed) return
@@ -701,22 +756,42 @@ function VideoPlayer({
       if (disposed) return
       setLoading(false)
       setError('')
-      const saved = initialProgressRef.current
-      const idx = chapterRef.current
-      if (!resumeAppliedRef.current && saved && saved.episodeIndex === idx && saved.currentTime > 2 && (!Number.isFinite(element.duration) || saved.currentTime < element.duration - 5)) {
-        resumeAppliedRef.current = true
-        try { element.currentTime = saved.currentTime } catch { /* ignore */ }
-      }
+      if (Number.isFinite(element.duration)) setLiveDuration(element.duration)
+      applySavedTimestamp(element)
       emitProgress(true)
       void element.play().catch(() => { /* ignore */ })
     }
-    const onTimeUpdate = () => emitProgress(false)
-    const onPause = () => emitProgress(true)
+    const onCanPlay = () => applySavedTimestamp(element)
+    const onTimeUpdate = () => {
+      setLiveTime(element.currentTime)
+      if (Number.isFinite(element.duration)) setLiveDuration(element.duration)
+      emitProgress(false)
+    }
+    const onSeeked = () => {
+      setLiveTime(element.currentTime)
+      emitProgress(true)
+    }
+    const onPlay = () => setIsPaused(false)
+    const onPause = () => {
+      setIsPaused(true)
+      emitProgress(true)
+    }
+    const onEnded = () => {
+      setIsPaused(true)
+      emitProgress(true, chapterRef.current, activeStremioEp, 0)
+      if (chapterRef.current + 1 < count) {
+        move(chapterRef.current + 1)
+      }
+    }
 
     element.addEventListener('error', failed)
     element.addEventListener('loadedmetadata', ready, { once: true })
+    element.addEventListener('canplay', onCanPlay, { once: true })
     element.addEventListener('timeupdate', onTimeUpdate)
+    element.addEventListener('seeked', onSeeked)
+    element.addEventListener('play', onPlay)
     element.addEventListener('pause', onPause)
+    element.addEventListener('ended', onEnded)
 
     if (!effectiveIsHls) { element.src = effectiveUrl; element.load() }
     else {
@@ -739,25 +814,58 @@ function VideoPlayer({
       disposed = true
       element.removeEventListener('error', failed)
       element.removeEventListener('loadedmetadata', ready)
+      element.removeEventListener('canplay', onCanPlay)
       element.removeEventListener('timeupdate', onTimeUpdate)
+      element.removeEventListener('seeked', onSeeked)
+      element.removeEventListener('play', onPlay)
       element.removeEventListener('pause', onPause)
+      element.removeEventListener('ended', onEnded)
       hls?.destroy()
       engine.current = null
       element.removeAttribute('src')
       element.load()
     }
-  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress])
+  }, [effectiveUrl, effectiveIsHls, started, allowHlsFallback, isEmbed, useProxyForVideo, stremio.proxy, retriedDirect, emitProgress, applySavedTimestamp, activeStremioEp, count, move])
+
+  useEffect(() => {
+    if (!started || isEmbed) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && target.closest('input, select, textarea, [contenteditable]')) return
+      const el = video.current
+      if (!el) return
+      if (e.code === 'Space' || e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (el.paused) void el.play().catch(() => {})
+        else el.pause()
+      } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') {
+        e.preventDefault()
+        el.currentTime = Math.min(el.duration || Infinity, el.currentTime + 10)
+      } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        el.currentTime = Math.max(0, el.currentTime - 10)
+      } else if (e.key.toLowerCase() === 'm') {
+        el.muted = !el.muted
+      } else if (e.key.toLowerCase() === 'f') {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+        else void containerRef.current?.requestFullscreen?.().catch(() => {})
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [started, isEmbed])
 
   function preparePlayback() {
     setLevels([]); setQuality(-1); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(!isEmbed); setStarted(true)
     emitProgress(true)
   }
 
-  function move(nextIndex: number) {
-    if (nextIndex < 0 || nextIndex >= count || nextIndex === chapter) return
-    setStarted(false); setError(''); setCopied(false); setRetriedAsHls(false); setRetriedDirect(false); setLoading(false); setLevels([]); setQuality(-1)
-    setChapter(nextIndex); setSourceId(''); setNotice('')
-    emitProgress(true, nextIndex, stremio.episodes[nextIndex])
+  function seekBy(deltaSec: number) {
+    const el = video.current
+    if (!el) return
+    el.currentTime = Math.max(0, Math.min(el.duration || Infinity, el.currentTime + deltaSec))
+    setLiveTime(el.currentTime)
+    emitProgress(true)
   }
 
   function addExternal(event: FormEvent<HTMLFormElement>) {
@@ -771,9 +879,10 @@ function VideoPlayer({
   }
 
   const canResume = Boolean(initialProgress && initialProgress.episodeIndex === chapter && initialProgress.currentTime > 2 && selected && !isEmbed)
+  const progressPct = liveDuration > 0 ? Math.min(100, Math.max(0, (liveTime / liveDuration) * 100)) : 0
 
   return <section className="mt-5 grid gap-4 min-[850px]:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]">
-    <div className="min-w-0 overflow-hidden rounded-2xl border border-line bg-panel">
+    <div ref={containerRef} className="min-w-0 overflow-hidden rounded-2xl border border-line bg-panel">
       <div className="relative isolate aspect-video overflow-hidden bg-[#08090b]">
         {started && isEmbed ? (
           <iframe src={rawUrl} title={current.title} className="absolute inset-0 size-full border-0" allowFullScreen />
@@ -781,6 +890,11 @@ function VideoPlayer({
           <video ref={video} key={subtitles} controls={started} playsInline preload="metadata" crossOrigin={subtitles ? 'anonymous' : undefined} className={`absolute inset-0 size-full ${started ? '' : 'invisible'}`}>
             {subtitles && <track kind="subtitles" label="Subtítulos" srcLang="es" src={subtitles} default />}
           </video>
+        )}
+        {resumeToast && started && (
+          <div className="pointer-events-none absolute top-3 left-3 rounded-lg border border-accent/40 bg-[#0b0c10]/90 px-3 py-1.5 text-xs font-bold text-accent">
+            {resumeToast}
+          </div>
         )}
         {!started && <>
           <Art key={current.image} src={current.image} color="#4a2922" className="absolute inset-0 -z-20 size-full object-cover" />
@@ -801,6 +915,23 @@ function VideoPlayer({
           </div>
         </>}
       </div>
+
+      {started && !isEmbed && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas/70 px-3 py-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => seekBy(-10)} className="rounded-md border border-line bg-panel px-2.5 py-1 font-bold hover:border-accent hover:text-accent">-10s</button>
+            <button type="button" onClick={() => seekBy(10)} className="rounded-md border border-line bg-panel px-2.5 py-1 font-bold hover:border-accent hover:text-accent">+10s</button>
+            <span className="ml-1 font-mono text-muted">
+              {formatTime(liveTime) || '0:00'} / {formatTime(liveDuration) || '--:--'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="font-bold text-accent">{Math.round(progressPct)}% guardado</span>
+            <span className="hidden text-muted sm:inline">{isPaused ? 'Pausado' : 'Reproduciendo'}</span>
+          </div>
+        </div>
+      )}
+
       {(loading || error) && <div className="border-t border-line px-4 py-3 text-sm text-muted">
         <p>{error || 'Cargando fuente…'}</p>
         {error && rawUrl && <div className="mt-2 flex gap-2">
@@ -1264,7 +1395,7 @@ export default function App() {
           {stremioMetaDesc && <p className="mt-3 text-muted">{stremioMetaDesc}</p>}
           {stremioMetaLoading && <p className="mt-5 text-sm text-muted">Cargando episodios…</p>}
           {!stremioMetaLoading && stremioPlayback && (
-            <VideoPlayer
+            <NativeWebPlayer
               key={`stremio-${stremioKey(details.item)}-${initialChapter}`}
               stremio={stremioPlayback}
               initialProgress={activeProgress}
